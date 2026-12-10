@@ -200,6 +200,7 @@ def fetch_dataset(
     overwrite: bool = False,
     expected_sha256: str | None = None,
     accept_upstream_change: bool = False,
+    filename: str | None = None,
 ) -> Download:
     """Download one dataset and check it against the digest pinned in the registry.
 
@@ -207,9 +208,13 @@ def fetch_dataset(
     so a mismatched download never replaces a file that verified earlier.
 
     Args:
-        key: Endpoint key, which names the file.
+        key: Endpoint key, under which the observed digest is recorded.
         url: Where to fetch it.
         directory: Where to put it.
+        filename: What to call it on disk. Defaults to ``<key>.tab``. Endpoints that
+            share a published file pass the same name, so the first fetch downloads
+            it and the rest are cache hits on an already-verified file rather than
+            nine copies of the same bytes under nine names.
         overwrite: Fetch again even when the file is present.
         expected_sha256: The pinned digest. ``None`` skips the check, which is only
             right for a dataset that has no pin yet.
@@ -225,7 +230,7 @@ def fetch_dataset(
             pin exists to prevent.
     """
     directory = Path(directory)
-    path = directory / f"{key}.tab"
+    path = directory / (filename or f"{key}.tab")
     try:
         result = fetch(url, path, overwrite=overwrite, expected_sha256=expected_sha256)
     except DigestMismatch as mismatch:
@@ -285,7 +290,9 @@ def _quarantine(mismatch: DigestMismatch) -> Path | None:
     return target
 
 
-def verify_dataset(key: str, directory: Path, expected_sha256: str | None = None) -> tuple[bool, str]:
+def verify_dataset(
+    key: str, directory: Path, expected_sha256: str | None = None, filename: str | None = None
+) -> tuple[bool, str]:
     """Check one dataset on disk against the digest pinned in the registry.
 
     Args:
@@ -293,12 +300,13 @@ def verify_dataset(key: str, directory: Path, expected_sha256: str | None = None
         directory: Where the datasets live.
         expected_sha256: The pinned digest. Falls back to the observed record only
             when the endpoint has no pin.
+        filename: What the file is called on disk. Defaults to ``<key>.tab``.
 
     Returns:
         ``(ok, detail)``.
     """
     directory = Path(directory)
-    path = directory / f"{key}.tab"
+    path = directory / (filename or f"{key}.tab")
     if not path.is_file():
         return False, "file is missing"
 

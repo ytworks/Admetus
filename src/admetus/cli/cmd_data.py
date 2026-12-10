@@ -71,7 +71,9 @@ def fetch_command(
         failures = 0
         for endpoint in selected:
             if verify_only:
-                ok, detail = verify_dataset(endpoint.key, directory, endpoint.sha256)
+                ok, detail = verify_dataset(
+                    endpoint.key, directory, endpoint.sha256, filename=endpoint.dataset_filename
+                )
                 results.append({"endpoint": endpoint.key, "ok": ok, "detail": detail})
                 failures += 0 if ok else 1
                 if not as_json:
@@ -82,6 +84,7 @@ def fetch_command(
                     endpoint.key, endpoint.download_url, directory, overwrite=overwrite,
                     expected_sha256=endpoint.sha256,
                     accept_upstream_change=accept_upstream_change,
+                    filename=endpoint.dataset_filename,
                 )
             except NetworkError as exc:
                 failures += 1

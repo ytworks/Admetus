@@ -40,6 +40,9 @@ train = [
   "optuna-integration>=4.0",
   "scikit-learn>=1.4",
   "tqdm>=4.65",
+  # Reading the OpenADMET parquet depositions. Imported inside the loader, so the
+  # inference install never pays for it.
+  "pyarrow>=17",
 ]
 dev = [
   "pytest>=8.0",
@@ -58,7 +61,7 @@ Source = "https://github.com/ytworks/Admetus"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"admetus.data" = ["endpoints.yaml"]
+"admetus.data" = ["endpoints.yaml", "openadmet.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/integration"]

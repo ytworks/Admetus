@@ -14,8 +14,13 @@ Row counts therefore differ from the raw files, and each endpoint records the
 count it expects so an upstream revision is noticed instead of silently changing
 what gets trained.
 
-No pandas: this reads a few thousand rows of TSV, which ``csv`` handles, and
-keeping pandas out of the import path keeps the inference install small.
+The OpenADMET depositions are parquet rather than TSV, and name their columns
+``OPENADMET_CANONICAL_SMILES`` and ``OPENADMET_INCHIKEY``, so the file's shape is
+declared by its registry entry rather than guessed from a list of spellings.
+
+No pandas, either way. The TSV path is a few thousand rows that ``csv`` handles; the
+parquet path uses ``pyarrow`` directly, imported inside the function so that the
+inference install -- which never reads a dataset -- does not grow the dependency.
 """
 
 from __future__ import annotations
@@ -27,8 +32,8 @@ from pathlib import Path
 
 import numpy as np
 
-from admetus.data.registry import Endpoint
-from admetus.errors import InputDataError
+from admetus.data.registry import Endpoint, command_for
+from admetus.errors import DependencyError, InputDataError
 from admetus.logging import get_logger
 
 log = get_logger("data.loader")
@@ -100,10 +105,10 @@ def _pick(header: list[str], candidates: tuple[str, ...], what: str, path: Path)
     )
 
 
-def _read_rows(path: Path) -> tuple[list[str], list[list[str]]]:
+def _read_rows(path: Path, fetch_command: str) -> tuple[list[str], list[list[str]]]:
     """Read a TSV file into a header and rows."""
     if not path.is_file():
-        raise InputDataError(f"dataset file is missing: {path}. Run 'admetus data fetch' first.")
+        raise InputDataError(f"dataset file is missing: {path}. Run '{fetch_command}' first.")
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.reader(handle, delimiter="\t")
         try:
@@ -112,6 +117,48 @@ def _read_rows(path: Path) -> tuple[list[str], list[list[str]]]:
             raise InputDataError(f"{path} is empty") from None
         rows = [row for row in reader if row]
     return header, rows
+
+
+def _read_parquet(path: Path, fetch_command: str) -> tuple[list[str], list[list[str]]]:
+    """Read a parquet file into the same header-and-rows shape as the TSV path.
+
+    Values are stringified so the single normalization loop below handles both
+    formats. That costs a pass over a few tens of thousands of rows and buys one
+    code path for missing labels, short rows and the no-substitution rule, which is
+    where the behaviour that matters lives.
+    """
+    if not path.is_file():
+        raise InputDataError(f"dataset file is missing: {path}. Run '{fetch_command}' first.")
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:  # pragma: no cover - exercised by a monkeypatched import
+        raise DependencyError(
+            "reading a parquet dataset needs pyarrow, which is not installed. "
+            "Install the training extra: pip install 'admetus[train]'"
+        ) from exc
+
+    table = pq.read_table(path)
+    header = list(table.column_names)
+    columns = [table.column(name).to_pylist() for name in header]
+    rows = [
+        ["" if value is None else str(value) for value in row]
+        for row in zip(*columns)
+    ]
+    return header, rows
+
+
+def _declared_or_pick(
+    header: list[str], declared: str | None, candidates: tuple[str, ...], what: str, path: Path
+) -> int:
+    """The declared column's index, or the first candidate's when none is declared."""
+    if declared is None:
+        return _pick(header, candidates, what, path)
+    if declared not in header:
+        raise InputDataError(
+            f"{path.name} has no {what} column {declared!r}, which its registry entry "
+            f"declares. Header is {header}."
+        )
+    return header.index(declared)
 
 
 def _parse_label(text: str, task: str) -> float:
@@ -150,13 +197,14 @@ def load(endpoint: Endpoint, directory: Path, verify_digest: bool = True) -> Dat
             has no recognizable columns, or is not the shape the endpoint
             describes.
     """
-    path = Path(directory) / f"{endpoint.key}.tab"
+    path = Path(directory) / endpoint.dataset_filename
+    fetch_command = f"{command_for(endpoint.source)} data fetch"
     if verify_digest and endpoint.sha256:
         from admetus.data.download import sha256_file
 
         if not path.is_file():
             raise InputDataError(
-                f"dataset file is missing: {path}. Run 'admetus data fetch' first."
+                f"dataset file is missing: {path}. Run '{fetch_command}' first."
             )
         actual = sha256_file(path)
         if actual != endpoint.sha256:
@@ -166,17 +214,30 @@ def load(endpoint: Endpoint, directory: Path, verify_digest: bool = True) -> Dat
                 f"  pinned: {endpoint.sha256}\n"
                 f"  found:  {actual}\n"
                 f"  file:   {path}\n\n"
-                "Re-fetch it with 'admetus data fetch --endpoint "
+                f"Re-fetch it with '{fetch_command} --endpoint "
                 f"{endpoint.key} --overwrite'."
             )
-    header, rows = _read_rows(path)
+    if endpoint.dataset_format == "parquet":
+        header, rows = _read_parquet(path, fetch_command)
+    else:
+        header, rows = _read_rows(path, fetch_command)
     n_raw = len(rows)
 
-    smiles_at = _pick(header, SMILES_COLUMNS, "structure", path)
-    try:
-        id_at = _pick(header, ID_COLUMNS, "identifier", path)
-    except InputDataError:
-        id_at = None
+    # A registry entry that names its columns is believed over the candidate lists:
+    # the OpenADMET depositions use names no TDC file does, and a silent fallback to
+    # the row index for the identifier would make `fold_signature` -- and through it
+    # every tuning study name -- depend on file order rather than on which rows the
+    # fold holds.
+    declared = endpoint.datafile
+    smiles_at = _declared_or_pick(header, declared.smiles_column if declared else None,
+                                  SMILES_COLUMNS, "structure", path)
+    if declared is not None and declared.id_column:
+        id_at = _declared_or_pick(header, declared.id_column, ID_COLUMNS, "identifier", path)
+    else:
+        try:
+            id_at = _pick(header, ID_COLUMNS, "identifier", path)
+        except InputDataError:
+            id_at = None
 
     if endpoint.label_name:
         if endpoint.label_name not in header:
