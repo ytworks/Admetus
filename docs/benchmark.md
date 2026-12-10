@@ -257,3 +257,46 @@ The held-out MAE is **not** comparable with the TDC `lipophilicity` figure in th
 READMEs, although both are a logD in log units. They are different compound sets
 measured by different laboratories and scored on different test sets; the number is
 here as the cost measurement's by-product, not as a comparison.
+
+## The PXR challenge, against its published leaderboard
+
+The OpenADMET PXR blind challenge is the one endpoint here with a public leaderboard
+a third party can score against: it published a fixed split, unblinded the test
+labels when it closed, and ranked 100 entries by MAE with Spearman rho beside it.
+
+`admetus openadmet benchmark run --endpoint pxr --seeds 5 --time-budget 60` trains on
+the 4,139-row published training split and scores the 513-compound test set once per
+seed. Aggregated the way the leaderboard aggregates -- each seed rounded to three
+decimals, then the mean, with the population standard deviation:
+
+| | MAE (lower is better) | Spearman rho |
+|---|---|---|
+| **Admetus** | **0.5774 +/- 0.0049** | **0.6370 +/- 0.0042** |
+| Leaderboard rank 1, `matcha-croissant` | 0.4061 +/- 0.0280 | 0.8269 +/- 0.0280 |
+| Leaderboard rank 2, `AIDD-LiLab` | 0.4092 +/- 0.0281 | 0.8245 +/- 0.0283 |
+| Leaderboard rank 10, `Rasayan-ai` | 0.4192 +/- 0.0302 | 0.8080 +/- 0.0297 |
+
+The leaderboard rows are **cited, not measured here**: they come from OpenADMET's
+published standings, [DOI 10.5281/zenodo.21786098](https://doi.org/10.5281/zenodo.21786098),
+whose tier 1 holds 28 of the 100 entries. The Admetus row is measured, and the
+report it is generated from is kept at
+[docs/openadmet-challenge-report.json](openadmet-challenge-report.json).
+
+**Admetus is well behind.** 0.5774 against 0.4061 is not a near miss, and the
+Spearman gap -- 0.637 against 0.827 -- says the ranking is substantially worse too,
+not just the calibration. A Morgan fingerprint concatenated with a 2D pharmacophore
+signature, fed to LightGBM, is not competitive on this challenge. That is the number;
+there is nothing to round off it.
+
+Four things that are true about the comparison and do not rescue it:
+
+- All 513 published test rows were scored, so this is a score over the same compounds
+  the leaderboard scored, not a subset.
+- The tuning budget was 60 seconds per fold, not the 240 the shipped bundles get. More
+  budget would move it; it would not move it 0.17 of an MAE.
+- The spread is over seeds, and the seed moves the fold assignment inside the training
+  portion rather than resampling the split, so the standard deviation here is narrower
+  than a leaderboard entry's for the same reason the TDC table notes.
+- The 513 test compounds appear in none of the ChEMBL PXR depositions this project
+  registers -- measured by standardized InChIKey, zero overlap in all four -- so there
+  is no leakage making this look better than it is either.
