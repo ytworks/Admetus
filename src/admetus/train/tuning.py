@@ -2,7 +2,7 @@
 
 Tuning is delegated to Optuna's stepwise LightGBM tuner, in its
 cross-validation form. The CV variant matters: it accepts our own folds, so the
-scaffold-grouped splits go straight in and the tuner optimizes a
+folds this project cuts go straight in and the tuner optimizes a
 cross-validation score rather than tuning each fold independently against its
 own validation rows.
 

@@ -188,8 +188,9 @@ def pull_command(
     loader applies -- so a bundle built against a different feature space fails here
     rather than at prediction time.
 
-    No release has been published yet, so this reports a download failure until one
-    exists. Train locally with 'admetus train' in the meantime.
+    With no --from, this installs the latest release's manifest: 'models-v0.1.0'
+    publishes a bundle for all 29 endpoints. Train locally with 'admetus train'
+    instead to reproduce one, or to build one the release does not carry.
     """
     setup_logging(ctx)
 
