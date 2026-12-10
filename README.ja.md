@@ -27,6 +27,7 @@ SMILES の列を持つ CSV を渡すと予測列を追記します。それ以�
 - [出力列](#出力列)
 - [エンドポイント](#エンドポイント)
 - [ベンチマーク](#ベンチマーク)
+- [OpenADMET](#openadmet)
 - [設定](#設定)
 - [制限](#制限)
 - [開発](#開発)
@@ -37,6 +38,8 @@ SMILES の列を持つ CSV を渡すと予測列を追記します。それ以�
 
 - **29 エンドポイント**、公開データセットごとに 1 モデル。Therapeutics Data Commons の ADMET
   ベンチマークグループの 22 データセットと、さらに 7 件の公開 ADMET データセット。
+- **第二のソース。** `admetus openadmet` が、OpenADMET data-catalogs のデポジションを同じ方法で
+  学習した 46 エンドポイントを提供します。レジストリと models ディレクトリは別です。
 - **他の列には手を付けません。** 引用符・改行コード・BOM・文字エンコーディング・列名の重複・
   列順はすべてそのまま残ります。解釈するのは SMILES 列だけです。
 - **失敗した分子は報告し、別の分子に置き換えません。** パースできない入力は予測セルが空になり
@@ -402,6 +405,154 @@ admetus benchmark run --all --time-budget 60 --report official.json
 スループット・メモリ・削除した各段の代償といったエンジニアリング面の測定値は
 [docs/benchmark.md](docs/benchmark.md) にあります。
 
+## OpenADMET
+
+[OpenADMET `data-catalogs`](https://github.com/OpenADMET/data-catalogs) のデポジションを
+同じパイプラインで学習した第二のモデル群で、`admetus openadmet` から提供します。
+**46 エンドポイント、152,978 行。**
+
+2 つのモデル群は意図的に分離しています。レジストリ、models ディレクトリ、
+マニフェストがそれぞれ別で、エンドポイントキーが素であることはテストで固定して
+います。バンドルは自分がどのソース由来かを記録し、別ルートでは拒否されます。
+`herg` という列が、ある実行では一方のアッセイを、次の実行では別のアッセイを
+意味する、ということが起こりません。
+
+```bash
+admetus openadmet endpoints
+admetus openadmet data fetch --all
+admetus openadmet train --all --time-budget 240
+admetus openadmet predict -i molecules.csv -o out.csv --all
+```
+
+これらのデータセットは parquet なので、読むには training extra が必要です:
+`pip install 'admetus[train]'`。推論経路は変わりません。`loader` は `predict` から
+import されないので `pyarrow` は遅延 import であり、`uvx admetus predict` は
+これまでと同じ大きさのままです。
+
+データの出どころ、何を除外しそれはなぜか、そして deposition guidelines が約束して
+いるのにファイルが満たしていないことは
+[docs/data-sources.md](docs/data-sources.md) にあります。
+
+### ホールドアウト（ランダム 20%）
+
+| Endpoint | Task | Metric | Held-out | 95% CI | n | Spearman |
+|---|---|---|---|---|---|---|
+| `caco2_papp_all` | regression | mae | 9.3136 | [8.5025, 10.2525] | 1099 | 0.6200 |
+| `caco2_papp_ab` | regression | mae | 0.4157 | [0.3898, 0.4406] | 778 | 0.6961 |
+| `caco2_papp_ba` | regression | mae | 0.3623 | [0.3234, 0.4008] | 339 | 0.6063 |
+| `mdck_papp_ab` | regression | mae | 5.6741 | [5.0065, 6.4431] | 303 | 0.6973 |
+| `mdck_papp_all` | regression | mae | 7.8606 | [6.6319, 9.6160] | 416 | 0.6018 |
+| `mdck_papp_ba` | regression | mae | 9.9125 | [7.7443, 12.3950] | 95 | 0.7851 |
+| `logd` | regression | mae | 0.4993 | [0.4853, 0.5138] | 5285 | 0.8794 |
+| `ppb_human` | regression | mae | 0.3747 | [0.3549, 0.3954] | 1001 | 0.7752 |
+| `ppb_mouse` | regression | mae | 0.3789 | [0.3425, 0.4156] | 343 | 0.7268 |
+| `ahr_ec50` | regression | mae | 0.6991 | [0.5331, 0.9195] | 61 | 0.7133 |
+| `car_ec50` | regression | mae | 0.5668 | [0.3851, 0.7705] | 29 | 0.6237 |
+| `fxr_ec50` | regression | mae | 0.4004 | [0.3705, 0.4321] | 586 | 0.8144 |
+| `lxr_alpha_ec50` | regression | mae | 0.4045 | [0.3458, 0.4628] | 135 | 0.7245 |
+| `pxr_ec50` | regression | mae | 0.4217 | [0.3614, 0.4828] | 131 | 0.7162 |
+| `vdr_ec50` | regression | mae | 0.8387 | [0.6462, 1.0498] | 41 | 0.7924 |
+| `ahr_ic50` | regression | mae | 0.7121 | [0.4521, 1.0200] | 21 | 0.4662 |
+| `cyp1a2_ic50` | regression | mae | 0.4876 | [0.4449, 0.5346] | 314 | 0.7185 |
+| `cyp2b6_ic50` | regression | mae | 0.5357 | [0.4267, 0.6537] | 42 | 0.2698 |
+| `cyp2c19_ic50` | regression | mae | 0.4321 | [0.3882, 0.4785] | 316 | 0.5149 |
+| `cyp2c8_ic50` | regression | mae | 0.4462 | [0.3632, 0.5367] | 92 | 0.4758 |
+| `cyp2c9_ic50` | regression | mae | 0.4185 | [0.3872, 0.4515] | 564 | 0.5930 |
+| `cyp2d6_ic50` | regression | mae | 0.4768 | [0.4416, 0.5143] | 589 | 0.6554 |
+| `cyp3a4_ic50` | regression | mae | 0.3876 | [0.3666, 0.4087] | 1089 | 0.7169 |
+| `fxr_ic50` | regression | mae | 0.4210 | [0.3369, 0.5178] | 75 | 0.7209 |
+| `herg_ic50` | regression | mae | 0.3876 | [0.3719, 0.4045] | 1916 | 0.7335 |
+| `lxr_alpha_ic50` | regression | mae | 0.4992 | [0.4248, 0.5772] | 95 | 0.8617 |
+| `pxr_ic50` | regression | mae | 0.4236 | [0.3108, 0.5456] | 42 | 0.7898 |
+| `vdr_ic50` | regression | mae | 0.3059 | [0.2320, 0.3938] | 72 | 0.9264 |
+| `cyp2c9_ki` | regression | mae | 0.5785 | [0.4210, 0.7616] | 26 | 0.7159 |
+| `cyp2d6_ki` | regression | mae | 0.6394 | [0.4477, 0.8501] | 24 | 0.5167 |
+| `cyp3a4_ki` | regression | mae | 0.8623 | [0.4729, 1.3402] | 32 | 0.5705 |
+| `herg_ki` | regression | mae | 0.3747 | [0.3350, 0.4141] | 297 | 0.7992 |
+| `lxr_alpha_ki` | regression | mae | 0.5535 | [0.4345, 0.6717] | 54 | 0.2472 |
+| `ahr_permissive` | regression | mae | 0.6629 | [0.5422, 0.7933] | 84 | 0.6708 |
+| `car_permissive` | regression | mae | 0.6503 | [0.5090, 0.8067] | 46 | 0.4878 |
+| `cyp1a2_permissive` | regression | mae | 0.4023 | [0.3869, 0.4178] | 2229 | 0.6278 |
+| `cyp2c9_permissive` | regression | mae | 0.4160 | [0.3995, 0.4331] | 2157 | 0.4790 |
+| `cyp2d6_permissive` | regression | mae | 0.4539 | [0.4345, 0.4742] | 1762 | 0.5377 |
+| `cyp3a4_permissive` | regression | mae | 0.3410 | [0.3303, 0.3527] | 3279 | 0.6159 |
+| `fxr_permissive` | regression | mae | 0.3879 | [0.3625, 0.4154] | 655 | 0.8579 |
+| `herg_permissive` | regression | mae | 0.3901 | [0.3746, 0.4060] | 2282 | 0.7331 |
+| `lxr_alpha_permissive` | regression | mae | 0.4541 | [0.4108, 0.5003] | 242 | 0.7641 |
+| `pxr_permissive` | regression | mae | 0.4378 | [0.3922, 0.4870] | 191 | 0.6971 |
+| `vdr_permissive` | regression | mae | 0.4338 | [0.3558, 0.5113] | 111 | 0.9352 |
+| `ahr_tox21` | regression | mae | 0.4458 | [0.4130, 0.4791] | 604 | 0.3158 |
+| `pxr_tox21` | regression | mae | 0.3132 | [0.2845, 0.3416] | 667 | 0.5029 |
+
+**MAE 列は各エンドポイント自身の単位であり、行をまたいで比較できません。**
+大半は既に対数側にあります（pChEMBL、logD、`LogPapp`、`LogUnbound`）が、
+`caco2_papp_all` と 3 つの `mdck_*` は線形の `10^-6 cm/s` で公開されており裾が長い
+ため、他が 0.x のところで MAE が 2 桁になります。これは単位の話でモデルの話では
+ありません。Spearman 列は尺度に依存しないので、縦に読むならこちらです。
+`admetus openadmet endpoints` が *(small dataset)* と印を付けるエンドポイントは
+ラベル付き 600 行未満で、点推定ではなく区間のほうを読むべきものです。
+
+### PXR チャレンジ、公開リーダーボードとの比較
+
+このうち 1 エンドポイントには、第三者がスコアを再現できる公開リーダーボードが
+あります。PXR blind challenge は固定分割を公開し、終了時に 513 化合物のテスト
+ラベルを開示し、100 エントリを MAE で順位付けして Spearman ρ を併記しています。
+
+```bash
+admetus openadmet benchmark fetch --endpoint pxr
+admetus openadmet benchmark run --endpoint pxr --seeds 5 --time-budget 60 --report pxr.json
+```
+
+集計はリーダーボードと同じ方式です。各シードを 3 桁に丸めてから平均し、母標準偏差を
+付けます。
+
+| | MAE（低いほど良い） | Spearman ρ |
+|---|---|---|
+| **Admetus** | **0.5770 +/- 0.0055** | **0.6366 +/- 0.0039** |
+| リーダーボード 1 位 `matcha-croissant` | 0.4061 +/- 0.0280 | 0.8269 +/- 0.0280 |
+| リーダーボード 2 位 `AIDD-LiLab` | 0.4092 +/- 0.0281 | 0.8245 +/- 0.0283 |
+| リーダーボード 10 位 `Rasayan-ai` | 0.4192 +/- 0.0302 | 0.8080 +/- 0.0297 |
+
+**大きく負けています。それが結果です。** 0.5770 対 0.4061 は僅差ではなく、
+Spearman の差は較正だけでなく順位付けそのものが劣っていることを示します。
+Morgan フィンガープリントに 2D ファーマコフォアシグネチャを連結して LightGBM に
+渡す構成は、このチャレンジでは competitive ではありません。
+
+リーダーボードの行は引用であって、ここで測定したものではありません。OpenADMET が
+公開した順位で、tier 1 は 100 エントリ中 28 件です。Admetus の行は測定値で、公開
+テスト 513 行すべてを採点しているので、同じ化合物に対するスコアです。
+
+差を隠しているものも、膨らませているものもありません。チューニング予算は fold
+あたり 60 秒で、出荷バンドルの 240 秒ではありません。予算を増やせば数値は動きますが、
+MAE 0.17 分は動きません。そして 513 件のテスト化合物は、ここに登録した 4 つの
+ChEMBL PXR デポジションの**どれにも現れません**（標準化 InChIKey で重複 0）。
+良く見せている漏洩もありません。
+
+他のエンドポイントはすべて上のホールドアウトで報告します。分割を自分で作って
+リーダーボードの隣にスコアを並べれば、比較できないものが比較できるものとして
+読まれてしまいます。
+
+### 同一物性、2 つのキュレーション
+
+これらのうちいくつかは、TDC 側のエンドポイントと同じ物性を測っています。
+背後のキュレーションが違います。単位と指標が一致する組は並べる価値がありますが、
+テストセットは別の化合物なので**列を引き算することはできません**。これは
+1 つのパイプラインの下にある 2 つのデータセットの比較であって、2 つのパイプラインの
+比較ではありません。
+
+| Property | OpenADMET endpoint | Held-out | TDC endpoint | Held-out | TDC official protocol |
+|---|---|---|---|---|---|
+| ChEMBL curation against the AstraZeneca dataset | `logd` | 0.4993 (n=5285) | `lipophilicity` | 0.5167 (n=840) | 0.5920 +/- 0.0070 |
+| apical to basolateral, both in log10(cm/s) | `caco2_papp_ab` | 0.4157 (n=778) | `caco2` | 0.3042 (n=182) | 0.3220 +/- 0.0040 |
+
+### 比較対象が存在しないもの
+
+埋めずに、そのまま書きます。ChEMBL キュレーション群には公開分割が無いので、
+数値は上のホールドアウトだけで、それ以上のことは言えません。OpenADMET の
+ExpansionRx リーダーボードは intermediate 版しか公開されておらず、エンドポイント別の
+内訳も、指標 MA-RAE の式も示されていません。Polaris `antiviral-admet-2025` は
+終了済みですが公開スコア表が無く、分割の cutoff 日も示されていないので再現できません。
+
 ## 設定
 
 特徴量空間は全エンドポイントで 1 つです。Morgan 半径 6・2,048 ビットに 2 点および 3 点の
@@ -464,7 +615,9 @@ python scripts/check_readme_pair.py
 
 ## 参考文献
 
-データは Therapeutics Data Commons のもので、Harvard Dataverse から取得しています。データセットの
+データは Therapeutics Data Commons のもので Harvard Dataverse から、および OpenADMET の
+data-catalogs リポジトリのもので、そのデポジションは ChEMBL と PubChem に由来します。
+データセットの
 出典・引用・ライセンスは [docs/data-sources.md](docs/data-sources.md) にまとめてあり、大半は
 CC BY 4.0 です。
 
@@ -480,6 +633,9 @@ CC BY 4.0 です。
 - Rogers and Hahn, *Extended-Connectivity Fingerprints*, Journal of Chemical Information and
   Modeling, 2010.
 - [RDKit](https://www.rdkit.org/) を化学情報処理に使っています。2D ファーマコフォアシグネチャも含みます。
+- [OpenADMET](https://openadmet.org/) `data-catalogs`、CC BY 4.0、ChEMBL と PubChem に由来。
+  PXR blind challenge の分割とリーダーボードは
+  [doi:10.5281/zenodo.21786098](https://doi.org/10.5281/zenodo.21786098)。
 
 ## ライセンス
 

@@ -27,6 +27,7 @@ byte for byte as it found them.
 - [Output columns](#output-columns)
 - [Endpoints](#endpoints)
 - [Benchmark](#benchmark)
+- [OpenADMET](#openadmet)
 - [Configuration](#configuration)
 - [Limitations](#limitations)
 - [Development](#development)
@@ -37,6 +38,8 @@ byte for byte as it found them.
 
 - **29 endpoints**, one model per public dataset. The 22 datasets of the Therapeutics Data Commons
   ADMET benchmark group, plus 7 further public ADMET datasets.
+- **A second source.** `admetus openadmet` serves 46 more endpoints, trained the same way on
+  the OpenADMET data-catalogs depositions, with its own registry and models directory.
 - **Your other columns are not touched.** Quoting, line endings, byte-order marks, text encoding,
   duplicate column names and column order all survive. Only the SMILES column is interpreted.
 - **A molecule that fails is reported, never substituted.** Unparseable input yields empty
@@ -415,6 +418,155 @@ compares every numeric cell.
 The engineering measurements -- throughput, memory, what each removed stage cost -- are in
 [docs/benchmark.md](docs/benchmark.md).
 
+## OpenADMET
+
+A second set of models, trained by the same pipeline on the
+[OpenADMET `data-catalogs`](https://github.com/OpenADMET/data-catalogs) depositions
+and served by `admetus openadmet`. **46 endpoints, 152,978 labelled rows.**
+
+The two sets are kept apart on purpose. Separate registry, separate models
+directory, separate manifests, and endpoint keys that are disjoint by test. A bundle
+records which source it came from and is refused in the other's directory, so a
+`herg` column can never mean one assay in one run and another in the next.
+
+```bash
+admetus openadmet endpoints
+admetus openadmet data fetch --all
+admetus openadmet train --all --time-budget 240
+admetus openadmet predict -i molecules.csv -o out.csv --all
+```
+
+Reading these datasets needs the training extra, because they are parquet:
+`pip install 'admetus[train]'`. The inference path is unchanged — `loader` is not
+imported by `predict`, so `pyarrow` is a lazy import and `uvx admetus predict` stays
+as small as it was.
+
+Where the data comes from, what was left out of it and why, and what the deposition
+guidelines promise that the files do not deliver, are in
+[docs/data-sources.md](docs/data-sources.md).
+
+### Held out, on the random 20%
+
+| Endpoint | Task | Metric | Held-out | 95% CI | n | Spearman |
+|---|---|---|---|---|---|---|
+| `caco2_papp_all` | regression | mae | 9.3136 | [8.5025, 10.2525] | 1099 | 0.6200 |
+| `caco2_papp_ab` | regression | mae | 0.4157 | [0.3898, 0.4406] | 778 | 0.6961 |
+| `caco2_papp_ba` | regression | mae | 0.3623 | [0.3234, 0.4008] | 339 | 0.6063 |
+| `mdck_papp_ab` | regression | mae | 5.6741 | [5.0065, 6.4431] | 303 | 0.6973 |
+| `mdck_papp_all` | regression | mae | 7.8606 | [6.6319, 9.6160] | 416 | 0.6018 |
+| `mdck_papp_ba` | regression | mae | 9.9125 | [7.7443, 12.3950] | 95 | 0.7851 |
+| `logd` | regression | mae | 0.4993 | [0.4853, 0.5138] | 5285 | 0.8794 |
+| `ppb_human` | regression | mae | 0.3747 | [0.3549, 0.3954] | 1001 | 0.7752 |
+| `ppb_mouse` | regression | mae | 0.3789 | [0.3425, 0.4156] | 343 | 0.7268 |
+| `ahr_ec50` | regression | mae | 0.6991 | [0.5331, 0.9195] | 61 | 0.7133 |
+| `car_ec50` | regression | mae | 0.5668 | [0.3851, 0.7705] | 29 | 0.6237 |
+| `fxr_ec50` | regression | mae | 0.4004 | [0.3705, 0.4321] | 586 | 0.8144 |
+| `lxr_alpha_ec50` | regression | mae | 0.4045 | [0.3458, 0.4628] | 135 | 0.7245 |
+| `pxr_ec50` | regression | mae | 0.4217 | [0.3614, 0.4828] | 131 | 0.7162 |
+| `vdr_ec50` | regression | mae | 0.8387 | [0.6462, 1.0498] | 41 | 0.7924 |
+| `ahr_ic50` | regression | mae | 0.7121 | [0.4521, 1.0200] | 21 | 0.4662 |
+| `cyp1a2_ic50` | regression | mae | 0.4876 | [0.4449, 0.5346] | 314 | 0.7185 |
+| `cyp2b6_ic50` | regression | mae | 0.5357 | [0.4267, 0.6537] | 42 | 0.2698 |
+| `cyp2c19_ic50` | regression | mae | 0.4321 | [0.3882, 0.4785] | 316 | 0.5149 |
+| `cyp2c8_ic50` | regression | mae | 0.4462 | [0.3632, 0.5367] | 92 | 0.4758 |
+| `cyp2c9_ic50` | regression | mae | 0.4185 | [0.3872, 0.4515] | 564 | 0.5930 |
+| `cyp2d6_ic50` | regression | mae | 0.4768 | [0.4416, 0.5143] | 589 | 0.6554 |
+| `cyp3a4_ic50` | regression | mae | 0.3876 | [0.3666, 0.4087] | 1089 | 0.7169 |
+| `fxr_ic50` | regression | mae | 0.4210 | [0.3369, 0.5178] | 75 | 0.7209 |
+| `herg_ic50` | regression | mae | 0.3876 | [0.3719, 0.4045] | 1916 | 0.7335 |
+| `lxr_alpha_ic50` | regression | mae | 0.4992 | [0.4248, 0.5772] | 95 | 0.8617 |
+| `pxr_ic50` | regression | mae | 0.4236 | [0.3108, 0.5456] | 42 | 0.7898 |
+| `vdr_ic50` | regression | mae | 0.3059 | [0.2320, 0.3938] | 72 | 0.9264 |
+| `cyp2c9_ki` | regression | mae | 0.5785 | [0.4210, 0.7616] | 26 | 0.7159 |
+| `cyp2d6_ki` | regression | mae | 0.6394 | [0.4477, 0.8501] | 24 | 0.5167 |
+| `cyp3a4_ki` | regression | mae | 0.8623 | [0.4729, 1.3402] | 32 | 0.5705 |
+| `herg_ki` | regression | mae | 0.3747 | [0.3350, 0.4141] | 297 | 0.7992 |
+| `lxr_alpha_ki` | regression | mae | 0.5535 | [0.4345, 0.6717] | 54 | 0.2472 |
+| `ahr_permissive` | regression | mae | 0.6629 | [0.5422, 0.7933] | 84 | 0.6708 |
+| `car_permissive` | regression | mae | 0.6503 | [0.5090, 0.8067] | 46 | 0.4878 |
+| `cyp1a2_permissive` | regression | mae | 0.4023 | [0.3869, 0.4178] | 2229 | 0.6278 |
+| `cyp2c9_permissive` | regression | mae | 0.4160 | [0.3995, 0.4331] | 2157 | 0.4790 |
+| `cyp2d6_permissive` | regression | mae | 0.4539 | [0.4345, 0.4742] | 1762 | 0.5377 |
+| `cyp3a4_permissive` | regression | mae | 0.3410 | [0.3303, 0.3527] | 3279 | 0.6159 |
+| `fxr_permissive` | regression | mae | 0.3879 | [0.3625, 0.4154] | 655 | 0.8579 |
+| `herg_permissive` | regression | mae | 0.3901 | [0.3746, 0.4060] | 2282 | 0.7331 |
+| `lxr_alpha_permissive` | regression | mae | 0.4541 | [0.4108, 0.5003] | 242 | 0.7641 |
+| `pxr_permissive` | regression | mae | 0.4378 | [0.3922, 0.4870] | 191 | 0.6971 |
+| `vdr_permissive` | regression | mae | 0.4338 | [0.3558, 0.5113] | 111 | 0.9352 |
+| `ahr_tox21` | regression | mae | 0.4458 | [0.4130, 0.4791] | 604 | 0.3158 |
+| `pxr_tox21` | regression | mae | 0.3132 | [0.2845, 0.3416] | 667 | 0.5029 |
+
+**The MAE column is in each endpoint's own unit and does not compare across rows.**
+Most of these are already on a log scale — pChEMBL, logD, `LogPapp`, `LogUnbound` —
+but `caco2_papp_all` and the three `mdck_*` endpoints are published on the linear
+`10^-6 cm/s` scale with a long tail, so their MAEs are tens where the others are
+tenths. That is the unit, not the model: the Spearman column is scale-free and is
+the one to read down. An endpoint flagged *(small dataset)* by
+`admetus openadmet endpoints` has fewer than 600 labelled rows, and its interval
+should be read rather than its point estimate.
+
+### The PXR challenge, against its published leaderboard
+
+One of these endpoints has a public leaderboard a third party can score against. The
+PXR blind challenge published a fixed split, unblinded its 513 test compounds when it
+closed, and ranked 100 entries by MAE with Spearman rho beside it.
+
+```bash
+admetus openadmet benchmark fetch --endpoint pxr
+admetus openadmet benchmark run --endpoint pxr --seeds 5 --time-budget 60 --report pxr.json
+```
+
+Aggregated the way the leaderboard aggregates — each seed rounded to three decimals,
+then the mean, with the population standard deviation:
+
+| | MAE (lower is better) | Spearman rho |
+|---|---|---|
+| **Admetus** | **0.5770 +/- 0.0055** | **0.6366 +/- 0.0039** |
+| Leaderboard rank 1, `matcha-croissant` | 0.4061 +/- 0.0280 | 0.8269 +/- 0.0280 |
+| Leaderboard rank 2, `AIDD-LiLab` | 0.4092 +/- 0.0281 | 0.8245 +/- 0.0283 |
+| Leaderboard rank 10, `Rasayan-ai` | 0.4192 +/- 0.0302 | 0.8080 +/- 0.0297 |
+
+**Admetus is well behind, and that is the result.** 0.5770 against 0.4061 is not a
+near miss, and the Spearman gap says the ranking is worse too, not just the
+calibration. A Morgan fingerprint concatenated with a 2D pharmacophore signature, fed
+to LightGBM, is not competitive on this challenge.
+
+The leaderboard rows are cited, not measured here: they are OpenADMET's published
+standings, whose tier 1 holds 28 of the 100 entries. The Admetus row is measured, and
+all 513 published test rows were scored, so it is a score over the same compounds.
+
+Nothing is hiding the gap and nothing is inflating it. The tuning budget was 60
+seconds per fold rather than the 240 the shipped bundles get, which would move the
+number but not by 0.17 of an MAE. And the 513 test compounds appear in **none** of the
+four ChEMBL PXR depositions registered here — zero overlap by standardized InChIKey —
+so there is no leakage flattering it either.
+
+Every other endpoint is reported on the random held-out set above. Inventing a split
+and printing the score beside a leaderboard would have it read as comparable when it
+is not.
+
+### Same property, two curations
+
+Some of these endpoints measure what a TDC endpoint measures, with a different
+curation behind it. Where the unit and the metric match, the two are worth putting
+side by side — but the test sets are different compounds, so **the columns cannot be
+subtracted**. This is a comparison of two datasets under one pipeline, not of two
+pipelines.
+
+| Property | OpenADMET endpoint | Held-out | TDC endpoint | Held-out | TDC official protocol |
+|---|---|---|---|---|---|
+| ChEMBL curation against the AstraZeneca dataset | `logd` | 0.4993 (n=5285) | `lipophilicity` | 0.5167 (n=840) | 0.5920 +/- 0.0070 |
+| apical to basolateral, both in log10(cm/s) | `caco2_papp_ab` | 0.4157 (n=778) | `caco2` | 0.3042 (n=182) | 0.3220 +/- 0.0040 |
+
+### What has no comparison
+
+Said plainly rather than filled in. The ChEMBL curations have no published split, so
+their numbers are the held-out ones above and nothing stronger. The OpenADMET
+ExpansionRx leaderboard is published only as an intermediate checkpoint, with no
+per-endpoint breakdown and no formula given for its MA-RAE metric. The Polaris
+`antiviral-admet-2025` competition has ended with no published score table and no
+split cutoff date, so it cannot be reproduced.
+
 ## Configuration
 
 One feature space, for every endpoint: Morgan radius 6 over 2,048 bits concatenated with the
@@ -481,7 +633,9 @@ python scripts/check_readme_pair.py
 
 ## References
 
-Data comes from Therapeutics Data Commons, retrieved from Harvard Dataverse. Dataset sources,
+Data comes from Therapeutics Data Commons, retrieved from Harvard Dataverse, and from the
+OpenADMET data-catalogs repository, whose depositions derive from ChEMBL and PubChem.
+Dataset sources,
 citations and licenses are listed in [docs/data-sources.md](docs/data-sources.md); most are
 CC BY 4.0.
 
@@ -497,6 +651,9 @@ CC BY 4.0.
 - Rogers and Hahn, *Extended-Connectivity Fingerprints*, Journal of Chemical Information and
   Modeling, 2010.
 - [RDKit](https://www.rdkit.org/) for cheminformatics, including the 2D pharmacophore signatures.
+- [OpenADMET](https://openadmet.org/) `data-catalogs`, CC BY 4.0, derived from ChEMBL and
+  PubChem. The PXR blind challenge split and leaderboard,
+  [doi:10.5281/zenodo.21786098](https://doi.org/10.5281/zenodo.21786098).
 
 ## License
 

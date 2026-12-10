@@ -1,23 +1,29 @@
 {
   "admetus_version": "0.1.0.dev0",
+  "complete_protocol": true,
+  "failed": [],
+  "n_comparable": 1,
   "n_endpoints": 1,
   "ok": true,
+  "protocol": "published challenge split: train on the published training set, score its test set",
   "results": [
     {
       "aggregation": "TDC: per-seed scores rounded to 3dp, population sd, result rounded",
+      "challenge": "pxr",
       "comparable_with_leaderboard": true,
       "endpoint": "pxr_challenge",
       "failures": [],
       "leaderboard": "https://doi.org/10.5281/zenodo.21786098",
       "mean": 0.577,
-      "mean_unrounded": 0.577416098973907,
+      "mean_unrounded": 0.5770965771117077,
       "metric": "mae",
       "n_seeds": 5,
       "n_seeds_requested": 5,
       "n_test_published": 513,
       "not_comparable_because": [],
       "protocol": "published train_val/test split, one run per seed, mean and sd over seeds",
-      "sd": 0.005,
+      "protocol_seeds": 5,
+      "sd": 0.006,
       "seeds": [
         {
           "metrics": {
@@ -30,9 +36,9 @@
           "n_test": 513,
           "n_test_published": 513,
           "n_train": 4139,
-          "n_trials": 83,
+          "n_trials": 75,
           "score": 0.5817575409472833,
-          "seconds": 193.5,
+          "seconds": 192.6,
           "seed": 1
         },
         {
@@ -46,9 +52,9 @@
           "n_test": 513,
           "n_test_published": 513,
           "n_train": 4139,
-          "n_trials": 71,
+          "n_trials": 72,
           "score": 0.5832929114338078,
-          "seconds": 194.9,
+          "seconds": 193.6,
           "seed": 2
         },
         {
@@ -62,9 +68,9 @@
           "n_test": 513,
           "n_test_published": 513,
           "n_train": 4139,
-          "n_trials": 66,
+          "n_trials": 73,
           "score": 0.5782280247894179,
-          "seconds": 197.3,
+          "seconds": 193.8,
           "seed": 3
         },
         {
@@ -78,30 +84,42 @@
           "n_test": 513,
           "n_test_published": 513,
           "n_train": 4139,
-          "n_trials": 80,
+          "n_trials": 78,
           "score": 0.5738969153840086,
-          "seconds": 194.1,
+          "seconds": 193.2,
           "seed": 4
         },
         {
           "metrics": {
-            "mae": 0.5699051023150178,
+            "mae": 0.5683074930040211,
             "n_test": 513.0,
-            "pearson": 0.6491533899244282,
-            "rmse": 0.7744957708091303,
-            "spearman": 0.6409324292521905
+            "pearson": 0.647113535946096,
+            "rmse": 0.7757893871086625,
+            "spearman": 0.6385298406963063
           },
           "n_test": 513,
           "n_test_published": 513,
           "n_train": 4139,
-          "n_trials": 48,
-          "score": 0.5699051023150178,
-          "seconds": 199.5,
+          "n_trials": 64,
+          "score": 0.5683074930040211,
+          "seconds": 194.2,
           "seed": 5
         }
       ],
       "tuned_per_seed": true
     }
   ],
-  "schema_version": 1
+  "schema_version": 1,
+  "seconds": 967.4,
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "seeds_requested": 5,
+  "time_budget_seconds_per_fold": 60,
+  "tuned_per_seed": true,
+  "tuning_runs_per_endpoint": 15
 }

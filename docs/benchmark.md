@@ -271,7 +271,7 @@ decimals, then the mean, with the population standard deviation:
 
 | | MAE (lower is better) | Spearman rho |
 |---|---|---|
-| **Admetus** | **0.5774 +/- 0.0049** | **0.6370 +/- 0.0042** |
+| **Admetus** | **0.5770 +/- 0.0055** | **0.6366 +/- 0.0039** |
 | Leaderboard rank 1, `matcha-croissant` | 0.4061 +/- 0.0280 | 0.8269 +/- 0.0280 |
 | Leaderboard rank 2, `AIDD-LiLab` | 0.4092 +/- 0.0281 | 0.8245 +/- 0.0283 |
 | Leaderboard rank 10, `Rasayan-ai` | 0.4192 +/- 0.0302 | 0.8080 +/- 0.0297 |
@@ -282,8 +282,8 @@ whose tier 1 holds 28 of the 100 entries. The Admetus row is measured, and the
 report it is generated from is kept at
 [docs/openadmet-challenge-report.json](openadmet-challenge-report.json).
 
-**Admetus is well behind.** 0.5774 against 0.4061 is not a near miss, and the
-Spearman gap -- 0.637 against 0.827 -- says the ranking is substantially worse too,
+**Admetus is well behind.** 0.5770 against 0.4061 is not a near miss, and the
+Spearman gap -- 0.6366 against 0.8269 -- says the ranking is substantially worse too,
 not just the calibration. A Morgan fingerprint concatenated with a 2D pharmacophore
 signature, fed to LightGBM, is not competitive on this challenge. That is the number;
 there is nothing to round off it.
