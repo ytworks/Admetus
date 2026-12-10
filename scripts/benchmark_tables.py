@@ -27,7 +27,7 @@ import statistics
 from pathlib import Path
 
 from admetus.bundle.load import available, read_metadata
-from admetus.data.registry import all_endpoints
+from admetus.data.registry import TDC, all_endpoints
 
 #: How many decimals each metric is quoted to. MAE on `ppbr` is a percentage point
 #: and on `caco2` a log unit, so a single width would be wrong for one of them.
@@ -67,7 +67,7 @@ def _split_of(meta: dict) -> str:
     return str((meta.get("provenance") or {}).get("split", "unrecorded"))
 
 
-def eligible(models_dir: Path) -> tuple[dict, dict[str, str]]:
+def eligible(models_dir: Path, source: str = TDC) -> tuple[dict, dict[str, str]]:
     """Split the directory into bundles that may be published and bundles that may not.
 
     One rule, used by the table and by the summary beside it. They disagreed before:
@@ -83,7 +83,7 @@ def eligible(models_dir: Path) -> tuple[dict, dict[str, str]]:
     present = set(available(models_dir))
     keep: dict[str, dict] = {}
     excluded: dict[str, str] = {}
-    for endpoint in all_endpoints():
+    for endpoint in all_endpoints(source):
         if endpoint.key not in present:
             continue
         meta = read_metadata(models_dir / endpoint.key)
@@ -95,7 +95,7 @@ def eligible(models_dir: Path) -> tuple[dict, dict[str, str]]:
     return keep, excluded
 
 
-def oof_comparison(models_dir: Path) -> dict[str, object]:
+def oof_comparison(models_dir: Path, source: str = TDC) -> dict[str, object]:
     """Compare each published bundle's pooled out-of-fold score with its held-out score.
 
     Reported as a sentence rather than a table, because the point is not the per
@@ -112,9 +112,9 @@ def oof_comparison(models_dir: Path) -> dict[str, object]:
     prediction is now the mean of every fold model, while the out-of-fold score is
     one booster per row, so out-of-fold is usually the pessimistic one.
     """
-    keep, excluded = eligible(models_dir)
+    keep, excluded = eligible(models_dir, source)
     gaps: list[tuple[str, float]] = []
-    for endpoint in all_endpoints():
+    for endpoint in all_endpoints(source):
         meta = keep.get(endpoint.key)
         if meta is None:
             continue
@@ -160,14 +160,14 @@ def oof_comparison(models_dir: Path) -> dict[str, object]:
     }
 
 
-def held_out_table(models_dir: Path, official_only: bool = False) -> str:
+def held_out_table(models_dir: Path, official_only: bool = False, source: str = TDC) -> str:
     """One row per endpoint: the held-out metric with its bootstrap interval."""
-    keep, excluded = eligible(models_dir)
+    keep, excluded = eligible(models_dir, source)
     lines = [
         "| Endpoint | Task | Metric | Held-out | 95% CI | n |",
         "|---|---|---|---|---|---|",
     ]
-    for endpoint in all_endpoints():
+    for endpoint in all_endpoints(source):
         if official_only and not endpoint.in_official_group:
             continue
         task = "classification" if endpoint.is_classification else "regression"
@@ -192,7 +192,23 @@ def held_out_table(models_dir: Path, official_only: bool = False) -> str:
     return "\n".join(lines)
 
 
-def official_table(report: Path) -> str:
+def _official_endpoints(source: str, by_key: dict) -> list:
+    """The endpoints a protocol report can describe, for this source.
+
+    For the TDC source these are registry entries. For OpenADMET they are not: the
+    PXR challenge is a separate assay with its own published split, deliberately kept
+    out of the registry so that `openadmet train` and the challenge protocol cannot
+    write over each other's studies and bundles. So its endpoint comes from the
+    challenge table instead, and the report's own keys decide which rows appear.
+    """
+    if source == TDC:
+        return all_endpoints(TDC)
+    from admetus.data.openadmet_splits import CHALLENGES
+
+    return [c.endpoint() for c in CHALLENGES.values() if c.key in by_key]
+
+
+def official_table(report: Path, source: str = TDC) -> str:
     """One row per endpoint of the official group: mean and spread over the seeds."""
     payload = json.loads(Path(report).read_text(encoding="utf-8"))
     by_key = {r["endpoint"]: r for r in payload.get("results", [])}
@@ -200,7 +216,7 @@ def official_table(report: Path) -> str:
         "| Endpoint | Metric | Official protocol | Seeds | Test rows scored | Comparable |",
         "|---|---|---|---|---|---|",
     ]
-    for endpoint in all_endpoints():
+    for endpoint in _official_endpoints(source, by_key):
         entry = by_key.get(endpoint.key)
         if not entry:
             continue
@@ -220,20 +236,23 @@ def official_table(report: Path) -> str:
     return "\n".join(lines)
 
 
-def summary(models_dir: Path) -> str:
+def summary(models_dir: Path, source: str = TDC) -> str:
     """A line naming how much of the registry is publishable, and what was left out.
 
     Counts the bundles the table prints, for the same reason the comparison does: a
     directory part-way through a retrain holds bundles from two different splits, and
     a count of everything present describes neither.
     """
-    keep, excluded = eligible(models_dir)
-    registry = all_endpoints()
+    keep, excluded = eligible(models_dir, source)
+    registry = all_endpoints(source)
+    # The official-group clause belongs to the TDC registry alone. The OpenADMET
+    # depositions have no benchmark group, and a sentence reading "0 of 22" under
+    # their table would describe a group they are not in rather than say so.
+    n_official = sum(1 for e in registry if e.in_official_group)
     official = [e for e in registry if e.in_official_group and e.key in keep]
-    line = (
-        f"{len(keep)} of {len(registry)} endpoints measured on the random holdout, "
-        f"{len(official)} of 22 in the official group."
-    )
+    line = f"{len(keep)} of {len(registry)} endpoints measured on the random holdout"
+    line += f", {len(official)} of {n_official} in the official group." if n_official else "."
+
     if excluded:
         line += f" {len(excluded)} excluded as measured on another split: {', '.join(sorted(excluded))}."
     return line
@@ -244,20 +263,25 @@ def main() -> int:
     parser.add_argument("--models-dir", type=Path, default=Path("models"))
     parser.add_argument("--official", type=Path, default=None, help="Report from 'admetus benchmark run'.")
     parser.add_argument("--areas", action="store_true", help="Also print the per-area grouping.")
+    parser.add_argument(
+        "--source", default=TDC,
+        help="Which registry the bundles belong to. The per-area grouping below is a "
+             "list of TDC keys and is only printed for that source.",
+    )
     args = parser.parse_args()
 
-    print(f"<!-- {summary(args.models_dir)} -->\n")
+    print(f"<!-- {summary(args.models_dir, args.source)} -->\n")
     print("### Held-out, on the random 20%\n")
-    print(held_out_table(args.models_dir))
+    print(held_out_table(args.models_dir, source=args.source))
     if args.official:
         print("\n### Official protocol\n")
-        print(official_table(args.official))
-    comparison = oof_comparison(args.models_dir)
+        print(official_table(args.official, args.source))
+    comparison = oof_comparison(args.models_dir, args.source)
     print("\n<!-- cross-validation against held out -->")
     worst = comparison["largest_flattering"]
     tail = f"; largest flattering gap: {worst[0]} {worst[1]:+.4f}" if worst else ""
     print(f"<!-- {comparison['sentence']}{tail} -->")
-    if args.areas:
+    if args.areas and args.source == TDC:
         print("\n<!-- per area -->")
         for area, keys in AREAS:
             print(f"<!-- {area}: {', '.join(keys)} -->")
