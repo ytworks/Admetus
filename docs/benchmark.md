@@ -171,6 +171,41 @@ pool startup (RDKit import plus `SigFactory.Init()`, 1.5-3.5 s per worker) is a 
 share of a 1,200-molecule run. Both argue for one pool per process rather than one per
 chunk, and for falling back to in-process work on small inputs.
 
+## Prediction throughput and memory
+
+End to end, as a caller pays it: reading the CSV, featurizing, every endpoint's booster, and
+writing the file. Bundles from the `models-v0.1.0` release, default worker count, peak resident
+set size as `/usr/bin/time -l` reports it.
+
+| input                                       | endpoints    | featurization | wall clock | peak resident |
+|---------------------------------------------|--------------|---------------|------------|---------------|
+| 3 molecules (aspirin, caffeine, ibuprofen)  | 29           | in-process    | 2.1 s      | 686 MiB       |
+| 1,000 molecules (first 1,000 of AMES)       | 29           | in-process    | 2.3 s      | 687 MiB       |
+| 9,982 molecules (the AqSolDB curation)      | 29           | 8 workers     | 13.4 s     | 778 MiB       |
+| 1,000 molecules (first 1,000 of AMES)       | 1 (`dili`)   | in-process    | 1.4 s      | 234 MiB       |
+
+Featurization stays in the calling process below 2,000 molecules, so only the third row pays pool
+startup. That row is **745 molecules per second end to end**, with 29 predictions per molecule.
+
+**Memory is set by how many bundles are loaded, not by how many rows are predicted.** Three
+molecules over 29 endpoints already costs 686 MiB; 9,982 molecules add 92 MiB on top of it. One
+endpoint instead of 29 is 234 MiB. On disk the 29 bundles are 42 MB as published archives and
+about 200 MB installed.
+
+Two of the 9,982 AqSolDB molecules fail to parse -- `CC1=CC=C[NH+2]([O-])[CH-]1` and
+`O=C(O)C1=C[NH+2]([O-])[CH-]C=C1` -- and are reported with a reason rather than substituted.
+Both are in the benchmark group's published `test.csv` and neither is in `train_val.csv`, which is
+why `solubility` is the one row of the official protocol table that is not leaderboard-comparable:
+1,995 of 1,997 test rows scored.
+
+Reproduce with:
+
+```
+/usr/bin/time -l admetus predict -i in.csv -o out.csv --all --models-dir models
+```
+
+Two consecutive runs on an idle machine agreed to within 0.2%; the figures above are the second.
+
 ## Why there is no vendored fast pharmacophore path
 
 `rdkit.Chem.Pharm2D` is pure Python, so it holds the GIL throughout, and a profile of a

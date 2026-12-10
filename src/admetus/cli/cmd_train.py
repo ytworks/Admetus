@@ -72,8 +72,8 @@ def train_command(
 ) -> None:
     """Train one or more endpoints and write their bundles.
 
-    Hyperparameters are chosen by Optuna's stepwise LightGBM tuner, over the same
-    scaffold-grouped folds the model is cross-validated on. Its trial count is
+    Hyperparameters are chosen by Optuna's stepwise LightGBM tuner, once per fold,
+    over the same folds the model is cross-validated on. Its trial count is
     effectively fixed at 65 to 68, so --time-budget is how a long run is bounded.
 
     Endpoints that already have a valid bundle are skipped unless --force is

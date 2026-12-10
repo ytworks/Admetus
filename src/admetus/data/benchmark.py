@@ -1,6 +1,6 @@
 """The official benchmark group's own train/test splits.
 
-``admetus evaluate`` reports a scaffold split this project chose itself. That number
+``admetus evaluate`` reports a random holdout this project chose itself. That number
 is honest but it is not comparable with the published leaderboard, because the
 leaderboard's compounds are different compounds. The benchmark group publishes its
 splits as a single 1.4 MB archive, one directory per dataset holding ``train_val.csv``
@@ -15,8 +15,8 @@ Two things are deliberately *not* done:
 
 * The ``train_val`` portion is not split again into train and valid. The protocol
   leaves its use open, and this pipeline has no use for a single validation set: the
-  round count comes from scaffold-grouped cross-validation over the whole training
-  portion, which uses the rows better than holding an eighth of them aside.
+  round count comes from cross-validation over the whole training portion, which uses
+  the rows better than holding an eighth of them aside.
 * The test labels are read once per run, to score. Nothing selects against them --
   not the feature set, not a hyperparameter, not a calibrator.
 
@@ -172,7 +172,7 @@ def load_official_split(endpoint: Endpoint, directory: Path) -> OfficialSplit:
     if not endpoint.in_official_group:
         raise UsageError(
             f"{endpoint.key} is not in the official benchmark group, so no published split exists "
-            "for it. Its held-out number comes from this project's own scaffold split; see "
+            "for it. Its held-out number comes from this project's own random holdout; see "
             "'admetus evaluate'."
         )
     base = split_directory(directory, endpoint)

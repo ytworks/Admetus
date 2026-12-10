@@ -3,8 +3,8 @@
 Cross-session memory for Admetus: what exists, what is measured, what is not done,
 and what to pick up next. Read this first, then `CLAUDE.md`.
 
-Last updated: 2026-11-28. Branch `feat/core-featurizer-and-data`, PR #1.
-204 tests pass with `-m 'not slow'`, `ruff check .` is clean, the README pair check
+Last updated: 2026-12-10. All of the below is on `main`, merged as `e8ede3d`.
+209 tests pass with `-m 'not slow'`, `ruff check .` is clean, the README pair check
 passes, and CI runs the whole suite on Ubuntu and macOS for Python 3.12 and 3.13.
 
 ## State
@@ -160,12 +160,43 @@ Changing any of these is a behaviour change, not a cleanup.
   duplicate column names, CRLF, an embedded newline inside a quoted field, escaped
   quotes, cp932 text and no trailing newline.
 
+## What the READMEs now say, and what was wrong before
+
+The pair was rewritten for a public reader on 2026-12-10: install and quickstart ahead
+of the pipeline description, the prediction path first and training second, and sections
+for contributing and citation. Four things in them were not true any more and are fixed:
+
+- They said **three** output columns per endpoint. There are two, plus one
+  `admetus_error` column for the file; `predict --all` adds 58 plus one.
+- The limitations said explicit column pruning **compensates** for the tuner disabling
+  LightGBM's rare-column filter. The pruning is gone -- `trainer.py` builds an identity
+  basis -- so nothing compensates, and the limitation now says that.
+- The endpoint table promised 22 endpoints "marked official" and marked none. The seven
+  outside the benchmark group now carry a dagger.
+- Requirements claimed about 3 GB of memory for a run over all endpoints. Measured, it
+  is 778 MiB; see below.
+
+Docker is now documented as a local build, because the `Publish image` workflow fires on
+a `v*` tag and the only tags are model releases, so no image has been published.
+
+Nine strings across six source files still described the scaffold split or a model
+release that had not happened -- four of them user-facing, in `benchmark run`'s and
+`models pull`'s error and help text, in `train --help`, and in `data/benchmark.py`'s
+refusal. They now describe the random holdout and `models-v0.1.0`. `data/splits.py`
+keeps its scaffold paragraph on purpose: it is the record of what was replaced and why.
+
+## Prediction cost, measured
+
+`docs/benchmark.md` has the table. The short version: **memory is set by how many
+bundles are loaded, not by how many rows are predicted.** Three molecules over 29
+endpoints already costs 686 MiB, 9,982 molecules cost 778 MiB, and one endpoint costs
+234 MiB. The 9,982-molecule run is 13.4 s, 745 molecules per second end to end with 29
+predictions each. Two of those molecules fail to parse, and they are exactly the two
+rows that make `solubility` the one endpoint of the official table that is not
+leaderboard-comparable: both are in the published `test.csv`, neither in `train_val.csv`.
+
 ## What to pick up next
 
-- **Official protocol, 22 endpoints x 5 seeds**, at a 60-second-per-fold budget, run in
-  three parallel shards. The report feeds `scripts/benchmark_tables.py --official`,
-  which fills the second table in both READMEs. The budget differs from the 240
-  seconds the shipped bundles were trained at, and the table has to say so.
 - **A second release at a larger budget** is the obvious next measurement: 240 seconds
   per fold is what the published parameters reached, not a ceiling, and nothing has
   measured whether more buys anything.

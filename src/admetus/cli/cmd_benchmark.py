@@ -1,7 +1,7 @@
 """``admetus benchmark``: the official protocol, on the published splits.
 
 Separate from ``admetus evaluate`` on purpose. ``evaluate`` reads the number this
-project measured on its own scaffold split; this command produces the number that can
+project measured on its own random holdout; this command produces the number that can
 sit beside the published leaderboard. Conflating them under one flag would make it
 easy to quote one as the other.
 """
@@ -54,8 +54,8 @@ def _selected(endpoints: tuple[str, ...], select_all: bool):
     if outside:
         raise UsageError(
             f"no published split exists for {', '.join(outside)}, so the official protocol "
-            "cannot be run on them. 'admetus evaluate' reports this project's own scaffold "
-            "split for every endpoint."
+            "cannot be run on them. 'admetus evaluate' reports this project's own random "
+            "holdout for every endpoint."
         )
     return chosen
 

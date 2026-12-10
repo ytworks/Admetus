@@ -105,10 +105,10 @@ def train_endpoint(
         bootstrap_resamples: Resamples for the reported confidence interval.
         models_dir: Where to keep the resumable study database.
         holdout: Boolean mask over ``dataset`` rows naming the evaluation set. Given,
-            it replaces the scaffold split, which is how the official benchmark
+            it replaces the random holdout, which is how the official benchmark
             protocol feeds in its own published test set. ``test_fraction`` is then
             recorded but unused. Rows whose molecule fails to featurize drop out of
-            whichever side they were on, as they do on the scaffold path.
+            whichever side they were on, as they do on the random-holdout path.
 
     Returns:
         The :class:`TrainedModel`.
