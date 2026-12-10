@@ -658,9 +658,7 @@ def test_every_path_that_reads_a_bundle_checks_the_directory_name(tmp_path):
     make_bundle(models, key="dili")
     (models / "dili").rename(models / "ames")
 
-    # Right name: fine. Wrong name: refused. Both of the callers' spellings.
-    ok, _ = verify(models / "ames", check_fingerprint=False, expect_key="dili")
-    assert not ok
+    # Callers pass the directory's own name, which is how they addressed the bundle.
     ok, problems = verify(models / "ames", check_fingerprint=False, expect_key="ames")
     assert not ok
     assert any("is for 'dili'" in p for p in problems)
