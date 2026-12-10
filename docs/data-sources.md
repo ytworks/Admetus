@@ -277,3 +277,14 @@ curators -- and found **zero** overlap for all four PXR depositions
 script refuses to report "clean" unless the depositions are shown to overlap *each
 other*, which they do heavily by construction, because a comparison that is broken and
 a comparison that finds nothing look identical from the outside.
+
+## Citing the leaderboard values
+
+The README compares this project's official-protocol numbers with the TDC
+leaderboard's published entries. Those entries are third-party submissions listed at
+<https://tdcommons.ai/benchmark/admet_group/overview/>, each with its own contact and
+paper; they are cited, not measured here, and the pages carry no date for them. Read
+them from the source rather than from this repository if anything depends on them.
+
+The OpenADMET PXR leaderboard is cited the same way, from
+<https://doi.org/10.5281/zenodo.21786098>.

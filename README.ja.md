@@ -232,7 +232,9 @@ admetus models pull --all
 
 パスや資源を指定するフラグにはすべて対応する環境変数があります。砂箱の中の呼び出し側はコマンド行を
 書き換えるより環境変数を設定するためです: `ADMETUS_MODELS_DIR`、`ADMETUS_DATA_DIR`、
-`ADMETUS_CACHE_DIR`、`ADMETUS_JOBS`。
+`ADMETUS_CACHE_DIR`、`ADMETUS_JOBS`。第二のソースは独自の変数を読みます:
+`ADMETUS_OPENADMET_MODELS_DIR` と `ADMETUS_OPENADMET_DATA_DIR` で、既定は第一の
+ソースの中ではなく隣のディレクトリです。
 
 ## 出力列
 
@@ -385,6 +387,33 @@ admetus benchmark run --all --time-budget 60 --report official.json
 
 どちらの表も `python scripts/benchmark_tables.py --models-dir models` で再生成します。バンドルから
 読み出すので手打ちしません。2 つの README は同じ数値を持つ必要があり、CI が数値セルを全件比較します。
+
+### 公開リーダーボードとの比較
+
+上の表はこのプロジェクト自身が公式プロトコルを実行した結果です。その比較相手で
+ある TDC リーダーボードの値を、公開エントリのあるエンドポイントについて並べます。
+リーダーボードの行は
+[tdcommons.ai](https://tdcommons.ai/benchmark/admet_group/overview/) からの引用で、
+ここで測定したものではありません。
+
+| | Caco2 | Lipo | AqSol | PPBR | CYP2C9 | CYP2D6 | CYP3A4 | hERG | AMES | DILI |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 指標 | MAE | MAE | MAE | MAE | AUPRC | AUPRC | AUPRC | AUROC | AUROC | AUROC |
+| **Admetus** | **0.322** | **0.592** | **0.941** | **8.158** | **0.767** | **0.698** | **0.868** | **0.855** | **0.843** | **0.879** |
+| リーダーボード 1 位 | 0.256 | 0.456 | 0.741 | 7.440 | 0.859 | 0.790 | 0.916 | 0.880 | 0.871 | 0.956 |
+| リーダーボード 3 位 | 0.276 | 0.470 | 0.775 | 7.660 | 0.829 | 0.723 | 0.902 | 0.874 | 0.869 | 0.919 |
+| 1 位との差 | +0.066 | +0.136 | +0.200 | +0.718 | -0.092 | -0.092 | -0.048 | -0.025 | -0.028 | -0.077 |
+
+**10 件すべてで 1 位に負けており、3 位にも全件負けています。** 最も近いのは hERG と
+AMES で 0.03 弱、最も遠いのは溶解度で、最良エントリより MAE が 27% 大きい。上位は
+グラフネットワークと事前学習モデル (MapLight + GNN、MiniMol、ContextPred、Chemprop)
+で、こちらは Morgan フィンガープリントに 2D ファーマコフォアシグネチャを連結して
+LightGBM に渡したものです。
+
+`solubility` の行だけは厳密な同条件ではありません。公開テスト 1,997 行のうち
+featurize できたのが 1,995 行なので、2 つの列は同じ化合物の集合に対するものでは
+ありません。上の表で comparable が `no` になっているのはその理由です。
+
 
 ### 読み方
 

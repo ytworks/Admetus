@@ -38,6 +38,13 @@ from admetus.logging import get_logger
 from admetus.train import tuning
 from admetus.train.trainer import train_endpoint
 
+#: The metrics a protocol result carries per seed. `metrics.evaluate` computes more
+#: than the primary one, and a leaderboard that ranks on one and prints another
+#: cannot be answered from the primary alone -- the PXR challenge ranks on MAE and
+#: shows Spearman beside it. An allowlist rather than a type filter, so a row count
+#: like `n_test` cannot arrive looking like a metric.
+REPORTED_METRICS = frozenset({"mae", "rmse", "spearman", "pearson", "auroc", "auprc", "mcc"})
+
 log = get_logger("train.official")
 
 
@@ -273,7 +280,8 @@ def run_endpoint(
                 n_test_published=split.n_test,
                 metrics={
                     k: float(v) for k, v in model.test_metrics.items()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                    if k in REPORTED_METRICS and isinstance(v, (int, float))
+                    and not isinstance(v, bool)
                 },
             )
         )

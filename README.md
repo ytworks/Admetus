@@ -237,7 +237,9 @@ Every command that selects endpoints takes a repeatable `--endpoint KEY` plus `-
 
 Every path and resource flag has one, because a sandboxed caller sets environment rather than
 rewriting a command line: `ADMETUS_MODELS_DIR`, `ADMETUS_DATA_DIR`, `ADMETUS_CACHE_DIR`,
-`ADMETUS_JOBS`.
+`ADMETUS_JOBS`. The second source reads its own: `ADMETUS_OPENADMET_MODELS_DIR` and
+`ADMETUS_OPENADMET_DATA_DIR`, defaulting to a directory beside the first source's rather
+than inside it.
 
 ## Output columns
 
@@ -398,6 +400,33 @@ Four things to read with this table:
 Regenerate both tables with `python scripts/benchmark_tables.py --models-dir models`, which reads
 the bundles rather than being typed into: the two READMEs have to carry the same numbers and CI
 compares every numeric cell.
+
+### Against the published leaderboard
+
+The table above is this project's own run of the official protocol. What it is
+comparable *to* is the TDC leaderboard, so here it is, for every endpoint where a
+published entry exists. The leaderboard rows are cited from
+[tdcommons.ai](https://tdcommons.ai/benchmark/admet_group/overview/), not measured
+here.
+
+| | Caco2 | Lipo | AqSol | PPBR | CYP2C9 | CYP2D6 | CYP3A4 | hERG | AMES | DILI |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Metric | MAE | MAE | MAE | MAE | AUPRC | AUPRC | AUPRC | AUROC | AUROC | AUROC |
+| **Admetus** | **0.322** | **0.592** | **0.941** | **8.158** | **0.767** | **0.698** | **0.868** | **0.855** | **0.843** | **0.879** |
+| Leaderboard 1st | 0.256 | 0.456 | 0.741 | 7.440 | 0.859 | 0.790 | 0.916 | 0.880 | 0.871 | 0.956 |
+| Leaderboard 3rd | 0.276 | 0.470 | 0.775 | 7.660 | 0.829 | 0.723 | 0.902 | 0.874 | 0.869 | 0.919 |
+| Gap to 1st | +0.066 | +0.136 | +0.200 | +0.718 | -0.092 | -0.092 | -0.048 | -0.025 | -0.028 | -0.077 |
+
+**Admetus is behind on all ten, and behind third place on all ten.** The closest are
+hERG and AMES, a little under 0.03; the furthest is solubility, where the MAE is 27%
+higher than the best entry. The leading entries are graph networks and pretrained
+models -- MapLight + GNN, MiniMol, ContextPred, Chemprop -- against a Morgan
+fingerprint concatenated with a 2D pharmacophore signature under LightGBM.
+
+`solubility` is the one row that is not strictly like-for-like: 1,995 of its 1,997
+published test rows could be featurized, so the two columns are not over the same
+compounds. It is marked `no` in the comparability column above for that reason.
+
 
 ### How to read these
 

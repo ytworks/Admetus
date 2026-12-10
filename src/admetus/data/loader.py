@@ -160,11 +160,24 @@ def _read_parquet(
         columns = [table.column(name).to_pylist() for name in header]
     except Exception as exc:  # noqa: BLE001 - an ambiguous or unreadable column
         raise InputDataError(f"{path.name}: a declared column could not be read: {exc}") from exc
-    rows = [
-        ["" if value is None else str(value) for value in row]
-        for row in zip(*columns)
-    ]
+    rows = [[_as_text(value) for value in row] for row in zip(*columns)]
     return header, rows
+
+
+def _as_text(value: object) -> str:
+    """One parquet cell as the text the shared normalization loop expects.
+
+    Booleans are written as 0/1 rather than ``str(True)``: ``float("True")`` raises,
+    so a boolean label column would have every row counted as a missing label until
+    `_check_labels` raised "no usable rows after normalization" -- a message blaming
+    the data for a reader that could not read it. No registered endpoint has one
+    today; the first classification deposition would have found this.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    return str(value)
 
 
 def _declared_columns(endpoint: Endpoint) -> tuple[str, ...]:

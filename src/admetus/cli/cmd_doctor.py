@@ -118,15 +118,16 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
         # yet. The other sources are reported as a breakdown instead. The exit code
         # still follows the directory --models-dir selected, so a caller asking about
         # one source is answered about that source.
-        others = {
-            name: {
-                **_directory_status(default_models_dir(name)),
-                "n_available": len(available(default_models_dir(name))),
+        others = {}
+        for name in REGISTRY_FILES:
+            if name == TDC:
+                continue
+            root = default_models_dir(name)
+            others[name] = {
+                **_directory_status(root),
+                "n_available": len(available(root)),
                 "n_registry": len(all_endpoints(name)),
             }
-            for name in REGISTRY_FILES
-            if name != TDC
-        }
 
         report = {
             "python": python_status(),

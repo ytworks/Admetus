@@ -202,7 +202,7 @@ except ImportError:  # pragma: no cover - the inference install
 needs_pyarrow = pytest.mark.skipif(not HAVE_PYARROW, reason="pyarrow is not installed")
 
 
-def make_parquet_endpoint(tmp_path, **overrides):
+def make_parquet_endpoint(**overrides):
     """An endpoint reading a parquet deposition, with the OpenADMET column names."""
     from admetus.data.registry import DatasetFile
 
@@ -243,7 +243,7 @@ def test_a_parquet_deposition_reads_through_the_declared_columns(tmp_path):
         "OPENADMET_INCHIKEY": ["AAA-N", "BBB-N", "CCC-N"],
         "standard_value_mean": [1.5, 2.5, 3.5],
     })
-    dataset = loader.load(make_parquet_endpoint(tmp_path), directory)
+    dataset = loader.load(make_parquet_endpoint(), directory)
     assert dataset.smiles == ["CCO", "CCN", "CCC"]
     assert dataset.ids == ["AAA-N", "BBB-N", "CCC-N"]
     assert dataset.y.tolist() == [1.5, 2.5, 3.5]
@@ -262,7 +262,7 @@ def test_the_identifier_is_kept_rather_than_falling_back_to_the_row_index(tmp_pa
         "OPENADMET_INCHIKEY": ["ZZZ-N", "YYY-N"],
         "standard_value_mean": [1.0, 2.0],
     })
-    dataset = loader.load(make_parquet_endpoint(tmp_path), directory)
+    dataset = loader.load(make_parquet_endpoint(), directory)
     assert dataset.ids == ["ZZZ-N", "YYY-N"]
 
 
@@ -274,7 +274,7 @@ def test_a_null_label_drops_its_row_and_is_counted(tmp_path):
         "OPENADMET_INCHIKEY": ["AAA-N", "BBB-N", "CCC-N"],
         "standard_value_mean": [1.5, None, 3.5],
     })
-    dataset = loader.load(make_parquet_endpoint(tmp_path), directory)
+    dataset = loader.load(make_parquet_endpoint(), directory)
     assert len(dataset) == 2
     assert dataset.provenance["n_missing_label"] == 1
 
@@ -286,14 +286,14 @@ def test_a_declared_column_that_is_absent_is_named_rather_than_guessed_around(tm
         "standard_value_mean": [1.0],
     })
     with pytest.raises(InputDataError, match="OPENADMET_INCHIKEY"):
-        loader.load(make_parquet_endpoint(tmp_path), directory)
+        loader.load(make_parquet_endpoint(), directory)
 
 
 @needs_pyarrow
 def test_a_missing_parquet_names_the_command_for_its_own_source(tmp_path):
     """'admetus data fetch' would not fetch an OpenADMET deposition."""
     with pytest.raises(InputDataError, match="admetus openadmet data fetch"):
-        loader.load(make_parquet_endpoint(tmp_path), tmp_path)
+        loader.load(make_parquet_endpoint(), tmp_path)
 
 
 @needs_pyarrow
@@ -317,4 +317,4 @@ def test_without_pyarrow_the_remedy_is_named(tmp_path, monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", refuse)
     with pytest.raises(DependencyError, match=r"admetus\[train\]"):
-        loader.load(make_parquet_endpoint(tmp_path), directory)
+        loader.load(make_parquet_endpoint(), directory)
