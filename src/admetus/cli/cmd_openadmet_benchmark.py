@@ -185,7 +185,17 @@ def run_command(
             row = result.to_dict()
             row["challenge"] = key
             row["leaderboard"] = challenge.leaderboard
+            row["leaderboard_metric"] = challenge.leaderboard_metric
             row["leaderboard_spread"] = challenge.leaderboard_spread
+            # The scored rows matching is necessary and not sufficient. Until the
+            # metric and the interval are computed the organisers' way, a number from
+            # here is read beside theirs, not placed among them.
+            if challenge.not_comparable_because:
+                row["comparable_with_leaderboard"] = False
+                row["not_comparable_because"] = (
+                    list(row.get("not_comparable_because") or [])
+                    + list(challenge.not_comparable_because)
+                )
             row["scored_files"] = [f.name for f in challenge.scored]
             row["n_train_published"] = challenge.n_train_published
             row["n_test_published"] = challenge.n_test

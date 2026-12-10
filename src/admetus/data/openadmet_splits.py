@@ -100,9 +100,14 @@ class Challenge:
     target: str
     description: str
     leaderboard: str
-    #: How the published leaderboard's +/- was obtained, so a table putting the two
-    #: side by side can say that they are not the same quantity.
+    #: The leaderboard's own primary metric, and how its +/- was obtained. Both are
+    #: recorded so a table putting the two side by side can say precisely how they
+    #: differ rather than implying they do not.
+    leaderboard_metric: str
     leaderboard_spread: str
+    #: Why a result from this project cannot be placed beside the published entries
+    #: as an equal. Empty would mean the protocols match; they do not.
+    not_comparable_because: tuple[str, ...]
 
     @property
     def n_test(self) -> int:
@@ -170,7 +175,26 @@ CHALLENGES: dict[str, Challenge] = {
         target="PXR",
         description="Pregnane X receptor induction, the OpenADMET PXR blind challenge.",
         leaderboard="https://doi.org/10.5281/zenodo.21786098",
-        leaderboard_spread="bootstrap over the scored compounds",
+        leaderboard_metric="RAE (relative absolute error) of the pEC50 predictions",
+        leaderboard_spread=(
+            "mean and standard deviation over 1000 bootstrap iterations, with replacement"
+        ),
+        # Read off the organisers' own description of the scoring, at
+        # https://openadmet.ghost.io/predicting-pxr-induction-we-have-liftoff/ .
+        # Each of these has to be closed before a number here may be set beside
+        # theirs; the scoring code they point at
+        # (github.com/OpenADMET/PXR-Challenge-Tutorial) is where to match them.
+        not_comparable_because=(
+            "the leaderboard ranks on RAE and this protocol reports MAE, which is a "
+            "different quantity, not a rescaling of the same one",
+            "the leaderboard's spread is the standard deviation over 1000 bootstrap "
+            "iterations with replacement; this protocol reports a percentile interval "
+            "over 2000 resamples, averaged across five seeds",
+            "the leaderboard scores one submitted prediction set; this protocol "
+            "retrains the model once per seed",
+            "the organisers do not state what their bootstrap resamples, so even the "
+            "resampling unit is unconfirmed",
+        ),
     ),
 }
 

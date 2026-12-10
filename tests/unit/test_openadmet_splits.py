@@ -39,7 +39,9 @@ def split_dir(tmp_path, monkeypatch):
         target=challenge.target,
         description=challenge.description,
         leaderboard=challenge.leaderboard,
+        leaderboard_metric=challenge.leaderboard_metric,
         leaderboard_spread=challenge.leaderboard_spread,
+        not_comparable_because=challenge.not_comparable_because,
     )
     monkeypatch.setitem(splits.CHALLENGES, "pxr", tiny)
     (tmp_path / tiny.train.name).write_text(TRAIN, encoding="utf-8")
@@ -342,3 +344,20 @@ def test_the_report_never_emits_nan():
     _json.loads(
         raw, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"non-standard {c}"))
     )
+
+
+def test_the_published_protocol_differences_are_recorded_not_glossed():
+    """The scored rows matching is necessary and not sufficient.
+
+    The organisers rank on RAE and report the standard deviation over 1000 bootstrap
+    iterations of a single submitted prediction set. This protocol reports MAE and a
+    percentile interval over five retrained models. Each difference is written down
+    so a reader is not left to assume they are the same measurement.
+    """
+    c = splits.CHALLENGES["pxr"]
+    assert "RAE" in c.leaderboard_metric
+    assert "1000 bootstrap" in c.leaderboard_spread
+    assert c.not_comparable_because, "a challenge whose method differs must say how"
+    joined = " ".join(c.not_comparable_because)
+    for expected in ("RAE", "1000 bootstrap", "retrains", "resampling unit"):
+        assert expected in joined
