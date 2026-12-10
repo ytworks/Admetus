@@ -131,3 +131,58 @@ def test_every_pinned_file_carries_a_digest_and_a_revision_pinned_url():
             assert re.match(r"^[0-9a-f]{64}$", published.sha256)
             assert splits.PXR_REVISION in published.url
             assert "/main/" not in published.url
+
+
+# --------------------------------------------------------------------------
+# The command surface. No network: `fetch` is not exercised here, only the
+# selection and refusal logic that decides whether it would run at all.
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def runner():
+    from click.testing import CliRunner
+
+    return CliRunner()
+
+
+def test_the_group_is_reachable_only_under_openadmet(runner):
+    """`admetus benchmark` is the TDC protocol and must not grow a challenge option."""
+    from admetus.cli.main import cli
+
+    assert runner.invoke(cli, ["openadmet", "benchmark", "--help"]).exit_code == 0
+    tdc = runner.invoke(cli, ["benchmark", "--help"])
+    assert "challenge" not in tdc.output.lower()
+
+
+def test_running_without_a_selection_names_what_is_available(runner):
+    from admetus.cli.main import cli
+
+    result = runner.invoke(cli, ["openadmet", "benchmark", "run"])
+    assert result.exit_code != 0
+    assert "Published splits: pxr" in result.output
+
+
+def test_running_a_registered_endpoint_without_a_split_is_refused(runner):
+    """`caco2_papp_ab` is a real endpoint; it has no published partition."""
+    from admetus.cli.main import cli
+
+    result = runner.invoke(
+        cli, ["openadmet", "benchmark", "run", "--endpoint", "caco2_papp_ab"]
+    )
+    assert result.exit_code != 0
+    assert "no published challenge split" in result.output
+    assert "admetus openadmet evaluate" in result.output
+
+
+def test_the_refusal_happens_before_anything_is_downloaded(runner, monkeypatch):
+    """Refusing after a fetch would make a wrong flag cost a download."""
+    called = []
+    monkeypatch.setattr(splits, "fetch_challenge", lambda *a, **k: called.append(a))
+    from admetus.cli.main import cli
+
+    result = runner.invoke(
+        cli, ["openadmet", "benchmark", "fetch", "--endpoint", "not_a_challenge"]
+    )
+    assert result.exit_code != 0
+    assert called == []
