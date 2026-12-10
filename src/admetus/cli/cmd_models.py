@@ -19,7 +19,7 @@ from admetus.cli.options import (
     setup_logging,
     source_of,
 )
-from admetus.data.registry import example_train_command, resolve_keys
+from admetus.data.registry import command_for, example_train_command, resolve_keys
 from admetus.errors import EXIT_NO_MODEL, UsageError
 
 
@@ -210,6 +210,12 @@ def pull_command(
         cache = cache_root() / "downloads" / dataset_source
         cache.mkdir(parents=True, exist_ok=True)
         where = source or default_manifest_url(dataset_source)
+        if where is None:
+            raise UsageError(
+                f"the {dataset_source} models have no published release yet, so there is "
+                "no default to pull from. Point --from at a manifest, or build one "
+                f"locally with '{command_for(dataset_source)} models package'."
+            )
         manifest, base = read_manifest(where, cache, source=dataset_source)
         results = install(
             manifest, base, directory, cache,

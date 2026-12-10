@@ -16,10 +16,12 @@ space, the cores -- none of which is per source. Two of them would run the chemi
 check twice and invite a healthy machine to report exit 3 from one of them. The
 single ``admetus doctor`` reports both models directories instead.
 
-``models pull`` is not offered yet. Its default URL points at a release, and there
-is no OpenADMET release; pulling would fetch the TDC manifest, which
-``read_manifest`` then refuses for naming the wrong source -- a confusing network
-failure in place of a plain "not yet". It goes in when there is something to pull.
+``models pull`` is offered, but has no default to pull from: there is no OpenADMET
+release yet, and defaulting to the TDC release URL would fetch the wrong manifest
+and refuse it, which is a confusing network failure in place of a plain "not yet".
+It asks for ``--from`` instead, which also makes a locally packaged manifest
+installable. The refusal in ``read_manifest`` for a manifest naming another source
+can therefore name this command, because it exists.
 
 ``benchmark`` is this group's own, in :mod:`admetus.cli.cmd_openadmet_benchmark`.
 The TDC one is gated on ``in_official_group`` and finds its split files by
@@ -39,9 +41,8 @@ from admetus.cli.cmd_predict import predict_command
 from admetus.cli.cmd_train import evaluate_command, train_command
 from admetus.data.registry import OPENADMET
 
-#: Subcommands of ``models`` that work for this source. ``pull`` is left out until a
-#: release exists for it to pull.
-OPENADMET_MODEL_COMMANDS = ("list", "show", "package")
+#: Subcommands of ``models`` that work for this source.
+OPENADMET_MODEL_COMMANDS = ("list", "show", "package", "pull")
 
 
 def _models_group() -> click.Group:

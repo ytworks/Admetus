@@ -155,3 +155,35 @@ def test_each_source_has_its_own_manifest_filename():
     """One fixed name would have the two overwrite each other in the download cache."""
     names = {manifest_file(s) for s in REGISTRY_FILES}
     assert len(names) == len(REGISTRY_FILES)
+
+
+def test_a_source_with_no_release_has_no_default_to_pull_from():
+    """Defaulting to the TDC release URL would fetch the wrong manifest and refuse it.
+
+    That is a confusing network failure in place of a plain "not yet", and the
+    message refusing a cross-source manifest names `models pull`, so the command has
+    to exist and has to fail honestly when there is nothing to pull.
+    """
+    from admetus.bundle.manifest import RELEASED_SOURCES, default_manifest_url
+
+    assert default_manifest_url(TDC)
+    for source in REGISTRY_FILES:
+        if source not in RELEASED_SOURCES:
+            assert default_manifest_url(source) is None
+
+
+def test_every_command_a_refusal_names_exists():
+    """PROGRESS.md: remediation strings must name commands that exist.
+
+    Pointing an automated caller at a missing command is worse than saying nothing.
+    """
+    from admetus.cli.main import cli
+
+    for source in REGISTRY_FILES:
+        group = cli if source == TDC else cli.commands[source]
+        words = command_for(source).split()[1:]  # drop "admetus"
+        assert "models" in group.commands
+        assert "pull" in group.commands["models"].commands
+        assert "endpoints" in group.commands
+        assert "train" in group.commands
+        assert words == ([] if source == TDC else [source])

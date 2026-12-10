@@ -57,8 +57,17 @@ def manifest_file(source: str = TDC) -> str:
     return MANIFEST_FILE if source == TDC else f"{source}-{MANIFEST_FILE}"
 
 
-def default_manifest_url(source: str = TDC) -> str:
-    """Where a source's release manifest lives, by convention."""
+#: Sources with a published release to pull from. A source absent here has no
+#: release yet, so there is no URL to default to and `models pull` asks for `--from`
+#: rather than fetching the other source's manifest and refusing it one bundle at a
+#: time.
+RELEASED_SOURCES = frozenset({TDC})
+
+
+def default_manifest_url(source: str = TDC) -> str | None:
+    """Where a source's release manifest lives, by convention, if it has one."""
+    if source not in RELEASED_SOURCES:
+        return None
     return f"https://github.com/ytworks/Admetus/releases/latest/download/{manifest_file(source)}"
 
 #: Fixed timestamp for every archive member, so packaging is reproducible.
@@ -69,7 +78,7 @@ FIXED_MTIME = 0
 PUBLISHED_SUFFIXES = (".json", ".npz", ".txt")
 
 #: Where the TDC release's manifest lives, by convention, when no location is given.
-DEFAULT_MANIFEST_URL = default_manifest_url(TDC)
+DEFAULT_MANIFEST_URL: str = default_manifest_url(TDC)  # type: ignore[assignment]
 
 
 @dataclass(frozen=True)
@@ -516,6 +525,7 @@ def install(
 
 __all__ = [
     "DEFAULT_MANIFEST_URL",
+    "RELEASED_SOURCES",
     "MANIFEST_FILE",
     "RESERVED_NAMES",
     "default_manifest_url",
