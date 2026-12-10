@@ -1,0 +1,133 @@
+"""The published challenge splits, and what is refused rather than approximated."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from admetus.data import openadmet_splits as splits
+from admetus.errors import InputDataError, UsageError
+
+TRAIN = (
+    "Molecule Name,SMILES,pEC50\n"
+    "E-1,CCO,5.0\n"
+    "E-2,CCN,6.0\n"
+    "E-3,CCC,4.0\n"
+)
+PHASE_1 = "Molecule Name,SMILES,pEC50\nT-1,c1ccccc1,5.5\n"
+PHASE_2 = "Molecule Name,SMILES,pEC50\nT-2,CCCO,6.5\n"
+
+
+@pytest.fixture
+def split_dir(tmp_path, monkeypatch):
+    """A challenge whose files are tiny, with the row counts it claims."""
+    challenge = splits.CHALLENGES["pxr"]
+    tiny = splits.Challenge(
+        key=challenge.key,
+        train=splits.ChallengeFile(challenge.train.name, challenge.train.sha256, 3),
+        test=(
+            splits.ChallengeFile(challenge.test[0].name, challenge.test[0].sha256, 1),
+            splits.ChallengeFile(challenge.test[1].name, challenge.test[1].sha256, 1),
+        ),
+        unit=challenge.unit,
+        target=challenge.target,
+        description=challenge.description,
+        leaderboard=challenge.leaderboard,
+    )
+    monkeypatch.setitem(splits.CHALLENGES, "pxr", tiny)
+    (tmp_path / tiny.train.name).write_text(TRAIN, encoding="utf-8")
+    (tmp_path / tiny.test[0].name).write_text(PHASE_1, encoding="utf-8")
+    (tmp_path / tiny.test[1].name).write_text(PHASE_2, encoding="utf-8")
+    return tmp_path
+
+
+def test_an_endpoint_with_no_published_split_is_refused_not_invented():
+    """A score against a partition we chose is comparable with nothing."""
+    with pytest.raises(UsageError, match="no published challenge split"):
+        splits.get_challenge("logd")
+
+
+def test_the_refusal_names_the_command_that_does_apply():
+    with pytest.raises(UsageError, match="admetus openadmet evaluate"):
+        splits.get_challenge("caco2_papp_ab")
+
+
+def test_the_split_puts_the_published_test_rows_in_the_holdout(split_dir):
+    split = splits.load_challenge_split("pxr", split_dir)
+    assert split.n_train_val == 3
+    assert split.n_test == 2
+    assert split.holdout.tolist() == [False, False, False, True, True]
+    assert np.array_equal(split.dataset.y[split.holdout], np.array([5.5, 6.5]))
+
+
+def test_both_unblinded_halves_are_scored(split_dir):
+    """253 at the end of phase 1 and 260 when the challenge closed; the leaderboard is over both."""
+    split = splits.load_challenge_split("pxr", split_dir)
+    assert split.dataset.ids[-2:] == ["T-1", "T-2"]
+
+
+def test_the_identifiers_and_order_survive(split_dir):
+    split = splits.load_challenge_split("pxr", split_dir)
+    assert split.dataset.ids[:3] == ["E-1", "E-2", "E-3"]
+    assert split.dataset.smiles[:3] == ["CCO", "CCN", "CCC"]
+
+
+def test_the_provenance_names_the_revision_and_the_leaderboard(split_dir):
+    split = splits.load_challenge_split("pxr", split_dir)
+    assert splits.PXR_REVISION in split.dataset.provenance["source"]
+    assert split.dataset.provenance["leaderboard"].startswith("https://doi.org/")
+
+
+def test_a_missing_file_names_the_command_that_fetches_it(tmp_path):
+    with pytest.raises(InputDataError, match="admetus openadmet benchmark fetch"):
+        splits.load_challenge_split("pxr", tmp_path)
+
+
+def test_a_file_without_the_label_column_is_refused(split_dir):
+    """The blinded test file has the same compounds and no labels."""
+    challenge = splits.CHALLENGES["pxr"]
+    (split_dir / challenge.test[0].name).write_text(
+        "Molecule Name,SMILES\nT-1,c1ccccc1\n", encoding="utf-8"
+    )
+    with pytest.raises(InputDataError, match="pEC50"):
+        splits.load_challenge_split("pxr", split_dir)
+
+
+def test_a_row_with_no_label_is_dropped_rather_than_defaulted(split_dir):
+    challenge = splits.CHALLENGES["pxr"]
+    (split_dir / challenge.test[1].name).write_text(
+        "Molecule Name,SMILES,pEC50\nT-2,CCCO,\n", encoding="utf-8"
+    )
+    split = splits.load_challenge_split("pxr", split_dir)
+    assert split.n_test == 1
+
+
+def test_the_endpoint_the_challenge_defines_is_regression_on_mae():
+    """MAE because that is what the leaderboard ranks on."""
+    endpoint = splits.get_challenge("pxr").endpoint()
+    assert endpoint.task == "regression"
+    assert endpoint.metric == "mae"
+    assert endpoint.source == "openadmet"
+
+
+def test_the_challenge_endpoint_key_is_not_a_registered_one():
+    """The challenge is a separate assay, not one of the catalogue depositions.
+
+    Sharing a key would have `admetus openadmet train` and this protocol write their
+    studies and bundles over each other.
+    """
+    from admetus.data.registry import OPENADMET, all_endpoints
+
+    registered = {e.key for e in all_endpoints(OPENADMET)}
+    assert {c.key for c in splits.CHALLENGES.values()} & registered == set()
+
+
+def test_every_pinned_file_carries_a_digest_and_a_revision_pinned_url():
+    """`main` moves, and the dataset's changelog records a SMILES correction."""
+    import re
+
+    for challenge in splits.CHALLENGES.values():
+        for published in challenge.files:
+            assert re.match(r"^[0-9a-f]{64}$", published.sha256)
+            assert splits.PXR_REVISION in published.url
+            assert "/main/" not in published.url

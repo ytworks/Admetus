@@ -21,8 +21,10 @@ is no OpenADMET release; pulling would fetch the TDC manifest, which
 ``read_manifest`` then refuses for naming the wrong source -- a confusing network
 failure in place of a plain "not yet". It goes in when there is something to pull.
 
-``benchmark`` is not this group's: the TDC one is gated on ``in_official_group`` and
-reads the TDC split archive by ``tdc_name``, neither of which exists here.
+``benchmark`` is this group's own, in :mod:`admetus.cli.cmd_openadmet_benchmark`.
+The TDC one is gated on ``in_official_group`` and finds its split files by
+lowercasing ``tdc_name`` inside one downloaded archive, neither of which applies
+here, so it is a separate command over the published challenge splits.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import click
 from admetus.cli.cmd_data import data_group
 from admetus.cli.cmd_endpoints import endpoints_command
 from admetus.cli.cmd_models import models_group
+from admetus.cli.cmd_openadmet_benchmark import openadmet_benchmark_group
 from admetus.cli.cmd_predict import predict_command
 from admetus.cli.cmd_train import evaluate_command, train_command
 from admetus.data.registry import OPENADMET
@@ -80,6 +83,7 @@ openadmet_group.add_command(train_command)
 openadmet_group.add_command(evaluate_command)
 openadmet_group.add_command(predict_command)
 openadmet_group.add_command(_models_group())
+openadmet_group.add_command(openadmet_benchmark_group)
 
 
 __all__ = ["openadmet_group"]

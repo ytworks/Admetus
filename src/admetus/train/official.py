@@ -52,6 +52,11 @@ class SeedRun:
     seconds: float
     n_trials: int | None = None
     n_test_published: int = 0
+    #: Every metric the task has, not just the primary one. `metrics.evaluate`
+    #: computes them all anyway, and a leaderboard that ranks on one and prints
+    #: another cannot be answered from the primary alone -- the PXR challenge ranks
+    #: on MAE and shows Spearman beside it.
+    metrics: dict[str, float] = field(default_factory=dict)
 
     @property
     def scored_every_published_row(self) -> bool:
@@ -72,6 +77,7 @@ class SeedRun:
             "n_train": self.n_train,
             "seconds": self.seconds,
             "n_trials": self.n_trials,
+            "metrics": self.metrics,
         }
 
 
@@ -253,6 +259,10 @@ def run_endpoint(
                 seconds=round(time.time() - started, 1),
                 n_trials=int(trials) if trials else None,
                 n_test_published=split.n_test,
+                metrics={
+                    k: float(v) for k, v in model.test_metrics.items()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                },
             )
         )
         log.info(
