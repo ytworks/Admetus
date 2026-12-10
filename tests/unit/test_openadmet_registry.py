@@ -223,3 +223,52 @@ def test_every_command_a_refusal_names_exists():
         assert "endpoints" in group.commands
         assert "train" in group.commands
         assert words == ([] if source == TDC else [source])
+
+
+def test_a_registry_declaring_another_schema_version_is_refused(tmp_path, monkeypatch):
+    """A declaration nobody reads is worse than no declaration: it reads as a guarantee.
+
+    Both registries have carried `schema_version` since the first one was written and
+    nothing ever compared it, so it could have said anything.
+    """
+    from admetus.data import registry as reg
+
+    assert reg.REGISTRY_SCHEMA_VERSION == 1
+    text = (
+        "schema_version: 99\nsource: openadmet\ndatasets: []\nendpoints: []\n"
+    )
+
+    class Fake:
+        def joinpath(self, name):
+            path = tmp_path / name
+            path.write_text(text, encoding="utf-8")
+            return path
+
+    monkeypatch.setattr(reg.resources, "files", lambda _: Fake())
+    reg.load_registry.cache_clear()
+    try:
+        with pytest.raises(UsageError, match="declares schema_version 99"):
+            reg.load_registry(OPENADMET)
+    finally:
+        reg.load_registry.cache_clear()
+
+
+def test_a_registry_whose_declared_source_disagrees_is_refused(tmp_path, monkeypatch):
+    """A mis-mapped REGISTRY_FILES would load one registry under the other's name."""
+    from admetus.data import registry as reg
+
+    text = "schema_version: 1\nsource: tdc\ndatasets: []\nendpoints: []\n"
+
+    class Fake:
+        def joinpath(self, name):
+            path = tmp_path / name
+            path.write_text(text, encoding="utf-8")
+            return path
+
+    monkeypatch.setattr(reg.resources, "files", lambda _: Fake())
+    reg.load_registry.cache_clear()
+    try:
+        with pytest.raises(UsageError, match="declares source 'tdc'"):
+            reg.load_registry(OPENADMET)
+    finally:
+        reg.load_registry.cache_clear()

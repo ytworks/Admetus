@@ -123,7 +123,7 @@ def predict_command(
                 f"Available: {sorted(present)}"
             )
 
-        models = [load(str(directory / e.key)) for e in selected]
+        models = [load(str(directory / e.key), expect_source=dataset_source) for e in selected]
 
         temporary: Path | None = None
         input_path = input_file

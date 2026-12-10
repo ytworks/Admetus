@@ -41,6 +41,12 @@ TDC = "tdc"
 OPENADMET = "openadmet"
 REGISTRY_FILES: dict[str, str] = {TDC: "endpoints.yaml", OPENADMET: "openadmet.yaml"}
 
+#: The registry file layout this install understands. Distinct from
+#: `version.SCHEMA_VERSION`, which versions the JSON the CLI emits: these are
+#: packaged files read by this same install, and the number exists so a registry
+#: written for a later layout is refused rather than half-understood.
+REGISTRY_SCHEMA_VERSION = 1
+
 #: How a dataset file is read. The TDC datasets are tab-separated text; the OpenADMET
 #: depositions are parquet, which `loader` reads with a lazily imported pyarrow so the
 #: inference install does not grow a dependency it never uses.
@@ -364,6 +370,17 @@ def load_registry(source: str = TDC) -> dict[str, Endpoint]:
         raise UsageError(
             f"{filename} declares source {declared!r} but is registered as {source!r}"
         )
+    # Both registries have carried a `schema_version` since the first one was
+    # written and nothing has ever read it, so it could have said anything. A
+    # declaration nobody checks is worse than no declaration: it reads like a
+    # guarantee. Either this file is a shape `_coerce` understands or it is not.
+    version = raw.get("schema_version", REGISTRY_SCHEMA_VERSION)
+    if version != REGISTRY_SCHEMA_VERSION:
+        raise UsageError(
+            f"{filename} declares schema_version {version!r}, but this install reads "
+            f"version {REGISTRY_SCHEMA_VERSION}. Upgrade admetus, or use the registry "
+            "that matches it."
+        )
     defaults = raw.get("defaults") or {}
     datafiles = _read_datasets(raw)
 
@@ -471,6 +488,7 @@ __all__ = [
     "LOW_CONFIDENCE_ROWS",
     "OPENADMET",
     "REGISTRY_FILES",
+    "REGISTRY_SCHEMA_VERSION",
     "TDC",
     "DatasetFile",
     "Endpoint",

@@ -548,3 +548,50 @@ def test_a_bundle_records_its_source_and_is_refused_in_the_other_root(tmp_path):
     ok, problems = verify(models / "dili", check_fingerprint=False, expect_source="openadmet")
     assert not ok
     assert any("dataset source" in p for p in problems)
+
+
+def test_a_bundle_contradicting_the_registry_is_refused(tmp_path):
+    """Callers plan from the registry and read the bundle's values.
+
+    `admetus endpoints --json` builds the output schema from the registry while the
+    numbers come from the bundle, so a bundle advertising a column in log units and
+    emitting a probability into it would install, verify and serve without anything
+    noticing. The registry entry is the contract.
+    """
+    from admetus.bundle.load import verify
+
+    models = tmp_path / "models"
+    make_bundle(models, key="dili")
+    path = models / "dili"
+
+    ok, _ = verify(path, check_fingerprint=False, expect_source="tdc")
+    assert ok
+
+    meta = json.loads((path / "bundle.json").read_text())
+    meta["endpoint"]["task"] = "regression"
+    meta["endpoint"]["unit"] = "kelvin"
+    (path / "bundle.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    ok, problems = verify(path, check_fingerprint=False, expect_source="tdc")
+    assert not ok
+    assert any("records task 'regression'" in p for p in problems)
+    assert any("records unit 'kelvin'" in p for p in problems)
+
+
+def test_the_prediction_path_itself_checks_the_source(tmp_path):
+    """`load` used to apply no source check, relying on the keys being disjoint.
+
+    They are, and a test in another file says so -- which is not the same as
+    checking here, on the path that actually serves a prediction.
+    """
+    from admetus.bundle.load import load
+    from admetus.errors import SpecMismatchError
+
+    models = tmp_path / "models"
+    make_bundle(models, key="dili")
+    load.cache_clear()
+    assert load(str(models / "dili"), check_fingerprint=False, expect_source="tdc")
+    load.cache_clear()
+    with pytest.raises(SpecMismatchError, match="dataset source"):
+        load(str(models / "dili"), check_fingerprint=False, expect_source="openadmet")
+    load.cache_clear()

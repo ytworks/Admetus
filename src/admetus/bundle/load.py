@@ -205,6 +205,44 @@ def bundle_source(meta: dict) -> str:
     return str((meta.get("endpoint") or {}).get("source") or TDC)
 
 
+def _registry_disagreements(meta: dict, source: str) -> list[str]:
+    """Where a bundle's record contradicts what its registry advertises.
+
+    Callers plan from the registry -- `admetus endpoints --json` builds the output
+    schema from it -- while the values come from the bundle. Nothing compared the
+    two, so a bundle could advertise a column in log units and emit a probability
+    into it, and install, verify and serve without complaint.
+
+    Only a key the registry actually has is checked. A bundle for a key that is not
+    in the registry is already refused by the commands that resolve `--endpoint`
+    through it, and `manifest.install` refuses to install one.
+    """
+    from admetus.data.registry import get_endpoint
+    from admetus.errors import UsageError
+
+    recorded = meta.get("endpoint") or {}
+    key = recorded.get("key")
+    if not key:
+        return []
+    try:
+        endpoint = get_endpoint(str(key), source)
+    except UsageError:
+        return []
+
+    problems = []
+    for field, advertised in (
+        ("task", endpoint.task), ("metric", endpoint.metric), ("unit", endpoint.unit)
+    ):
+        have = recorded.get(field)
+        if have is not None and have != advertised:
+            problems.append(
+                f"this bundle records {field} {have!r} but the {source} registry advertises "
+                f"{advertised!r} for {key!r}. Callers plan from the registry and read the "
+                "bundle's values, so the two have to agree. Retrain the endpoint."
+            )
+    return problems
+
+
 def verify(
     directory: Path,
     check_fingerprint: bool = True,
@@ -244,12 +282,16 @@ def verify(
     except ModelError as exc:
         return False, [str(exc)]
 
-    if expect_source is not None and bundle_source(meta) != expect_source:
-        problems.append(
-            f"this bundle was trained on the {bundle_source(meta)!r} dataset source but sits "
-            f"in the {expect_source!r} models directory. Its endpoint key means a different "
-            "measurement here. Move it back, or re-pull it from the right manifest."
-        )
+    if expect_source is not None:
+        if bundle_source(meta) != expect_source:
+            problems.append(
+                f"this bundle was trained on the {bundle_source(meta)!r} dataset source but "
+                f"sits in the {expect_source!r} models directory. Its endpoint key means a "
+                "different measurement here. Move it back, or re-pull it from the right "
+                "manifest."
+            )
+        else:
+            problems += _registry_disagreements(meta, expect_source)
 
     retired = retired_post_processing(meta)
     if retired:
@@ -312,16 +354,27 @@ def verify(
     return not problems, problems
 
 
-@lru_cache(maxsize=64)
-def load(directory: str, check_fingerprint: bool = True) -> LoadedModel:
+@lru_cache(maxsize=128)
+def load(
+    directory: str, check_fingerprint: bool = True, expect_source: str | None = None
+) -> LoadedModel:
     """Load one bundle for prediction.
 
     Cached per process: ``predict`` reads each bundle once and reuses it across
     every chunk rather than per chunk.
 
+    Args:
+        directory: The bundle.
+        check_fingerprint: Fingerprint the golden molecules.
+        expect_source: Refuse a bundle recording a different dataset source. The
+            prediction path used to apply no source check at all, relying on the two
+            registries' keys being disjoint -- which is true, and is asserted by a
+            test in another file, and is not the same thing as checking here.
+
     Raises:
         ModelError: The bundle is missing or incomplete.
-        SpecMismatchError: It does not match the feature space this install builds.
+        SpecMismatchError: It does not match the feature space this install builds,
+            or it was trained on a different dataset source.
     """
     path = Path(directory)
     meta = read_metadata(path)
@@ -330,7 +383,10 @@ def load(directory: str, check_fingerprint: bool = True) -> LoadedModel:
 
     # The boosters are loaded immediately below, so verifying them here would read
     # every file twice.
-    ok, problems = verify(path, check_fingerprint=check_fingerprint, check_boosters=False)
+    ok, problems = verify(
+        path, check_fingerprint=check_fingerprint, check_boosters=False,
+        expect_source=expect_source,
+    )
     if not ok:
         raise SpecMismatchError(
             f"model bundle at {path} cannot be used here:\n  - " + "\n  - ".join(problems)
