@@ -81,8 +81,19 @@ def test_no_endpoint_key_is_a_name_the_project_keeps_for_itself():
         assert {e.key for e in all_endpoints(source)} & RESERVED_NAMES == set()
 
 
-def test_endpoints_sharing_a_deposition_share_its_path_and_digest(openadmet):
-    """Otherwise the same bytes are fetched once per endpoint under separate names."""
+def test_each_endpoint_has_its_own_deposition(openadmet):
+    """One file to one endpoint, which is what the catalogue actually publishes.
+
+    Pinned because the `DatasetFile` indirection would also allow sharing, and a
+    reader could reasonably assume it is being used for that. It is not: the
+    separation exists because these filenames and URLs are not derivable from the
+    key. If a future deposition is shared, this fails and the digest check below
+    becomes the thing to keep.
+    """
+    names = [e.dataset_filename for e in openadmet]
+    assert len(set(names)) == len(names)
+
+    # Should two endpoints ever share a file, they must agree about its bytes.
     by_file: dict[str, set[str]] = {}
     for endpoint in openadmet:
         by_file.setdefault(endpoint.dataset_filename, set()).add(endpoint.sha256)

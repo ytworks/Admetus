@@ -186,8 +186,20 @@ def test_rows_are_kept_as_published_including_duplicates(tmp_path):
 # does, so the registry entry declares the shape rather than the loader guessing it.
 # --------------------------------------------------------------------------
 
-pq = pytest.importorskip("pyarrow.parquet")
-pa = pytest.importorskip("pyarrow")
+# Not `importorskip` at module scope: that raises at collection and skips the WHOLE
+# module, including the TSV contract above. pyarrow is deliberately absent from the
+# inference install, which is exactly where losing those tests would go unnoticed.
+pytest.importorskip  # noqa: B018 - referenced so the intent above is searchable
+try:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    HAVE_PYARROW = True
+except ImportError:  # pragma: no cover - the inference install
+    pa = pq = None
+    HAVE_PYARROW = False
+
+needs_pyarrow = pytest.mark.skipif(not HAVE_PYARROW, reason="pyarrow is not installed")
 
 
 def make_parquet_endpoint(tmp_path, **overrides):
@@ -224,6 +236,7 @@ def write_parquet(tmp_path, columns, name="fixture.parquet"):
     return tmp_path
 
 
+@needs_pyarrow
 def test_a_parquet_deposition_reads_through_the_declared_columns(tmp_path):
     directory = write_parquet(tmp_path, {
         "OPENADMET_CANONICAL_SMILES": ["CCO", "CCN", "CCC"],
@@ -236,6 +249,7 @@ def test_a_parquet_deposition_reads_through_the_declared_columns(tmp_path):
     assert dataset.y.tolist() == [1.5, 2.5, 3.5]
 
 
+@needs_pyarrow
 def test_the_identifier_is_kept_rather_than_falling_back_to_the_row_index(tmp_path):
     """Positional ids would make every tuning study name depend on file order.
 
@@ -252,6 +266,7 @@ def test_the_identifier_is_kept_rather_than_falling_back_to_the_row_index(tmp_pa
     assert dataset.ids == ["ZZZ-N", "YYY-N"]
 
 
+@needs_pyarrow
 def test_a_null_label_drops_its_row_and_is_counted(tmp_path):
     """The depositions are sparse: a column is measured on a fraction of the rows."""
     directory = write_parquet(tmp_path, {
@@ -264,6 +279,7 @@ def test_a_null_label_drops_its_row_and_is_counted(tmp_path):
     assert dataset.provenance["n_missing_label"] == 1
 
 
+@needs_pyarrow
 def test_a_declared_column_that_is_absent_is_named_rather_than_guessed_around(tmp_path):
     directory = write_parquet(tmp_path, {
         "OPENADMET_CANONICAL_SMILES": ["CCO"],
@@ -273,12 +289,14 @@ def test_a_declared_column_that_is_absent_is_named_rather_than_guessed_around(tm
         loader.load(make_parquet_endpoint(tmp_path), directory)
 
 
+@needs_pyarrow
 def test_a_missing_parquet_names_the_command_for_its_own_source(tmp_path):
     """'admetus data fetch' would not fetch an OpenADMET deposition."""
     with pytest.raises(InputDataError, match="admetus openadmet data fetch"):
         loader.load(make_parquet_endpoint(tmp_path), tmp_path)
 
 
+@needs_pyarrow
 def test_without_pyarrow_the_remedy_is_named(tmp_path, monkeypatch):
     """The inference install has no pyarrow on purpose, so the message has to say so."""
     import builtins

@@ -211,10 +211,11 @@ def fetch_dataset(
         key: Endpoint key, under which the observed digest is recorded.
         url: Where to fetch it.
         directory: Where to put it.
-        filename: What to call it on disk. Defaults to ``<key>.tab``. Endpoints that
-            share a published file pass the same name, so the first fetch downloads
-            it and the rest are cache hits on an already-verified file rather than
-            nine copies of the same bytes under nine names.
+        filename: What to call it on disk. Defaults to ``<key>.tab``, which is what
+            the TDC datasets use. A source whose published names are not derivable
+            from the key passes its own; endpoints that share a published file pass
+            the same name, so the first fetch downloads it and the rest are cache
+            hits on an already-verified file.
         overwrite: Fetch again even when the file is present.
         expected_sha256: The pinned digest. ``None`` skips the check, which is only
             right for a dataset that has no pin yet.

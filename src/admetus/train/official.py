@@ -99,6 +99,11 @@ class OfficialResult:
     failures: list[dict[str, Any]] = field(default_factory=list)
     tuned: bool = True
     n_seeds_requested: int = len(OFFICIAL_SEEDS)
+    #: How many seeds the protocol being run calls for. The TDC benchmark group's is
+    #: five; a published challenge states its own. Carried rather than read from
+    #: OFFICIAL_SEEDS so a protocol with a different count is judged against its own
+    #: rule instead of the TDC one it happens to coincide with.
+    protocol_seeds: int = len(OFFICIAL_SEEDS)
 
     @property
     def scores(self) -> np.ndarray:
@@ -140,7 +145,7 @@ class OfficialResult:
         """
         return (
             len(self.runs) == self.n_seeds_requested
-            and self.n_seeds_requested == len(OFFICIAL_SEEDS)
+            and self.n_seeds_requested == self.protocol_seeds
             and all(r.scored_every_published_row for r in self.runs)
         )
 
@@ -148,9 +153,9 @@ class OfficialResult:
     def why_not_comparable(self) -> list[str]:
         """What stops this result from being leaderboard-comparable, if anything."""
         reasons: list[str] = []
-        if self.n_seeds_requested != len(OFFICIAL_SEEDS):
+        if self.n_seeds_requested != self.protocol_seeds:
             reasons.append(
-                f"the protocol is {len(OFFICIAL_SEEDS)} seeds and {self.n_seeds_requested} "
+                f"the protocol is {self.protocol_seeds} seeds and {self.n_seeds_requested} "
                 "were requested"
             )
         if len(self.runs) != self.n_seeds_requested:
@@ -175,6 +180,7 @@ class OfficialResult:
             "aggregation": "TDC: per-seed scores rounded to 3dp, population sd, result rounded",
             "mean_unrounded": self.mean_unrounded if self.runs else None,
             "n_seeds": len(self.runs),
+            "protocol_seeds": self.protocol_seeds,
             "seeds": [r.to_dict() for r in self.runs],
             "failures": self.failures,
             "tuned_per_seed": self.tuned,
@@ -203,6 +209,7 @@ def run_endpoint(
     time_budget: int | None = tuning.DEFAULT_TIME_BUDGET_SECONDS,
     num_threads: int = 0,
     work_dir: Path | None = None,
+    protocol_seeds: int | None = None,
 ) -> OfficialResult:
     """Run the protocol for one endpoint.
 
@@ -219,6 +226,10 @@ def run_endpoint(
         tune: Tune hyperparameters within each seed's run.
         time_budget: Wall-clock cap for tuning one seed, in seconds.
         num_threads: LightGBM threads.
+        protocol_seeds: How many seeds the protocol calls for, which decides whether
+            the result may be called leaderboard-comparable. Defaults to the number
+            requested, so a caller that does not have a protocol to answer to is not
+            judged against the TDC group's five.
         work_dir: Where each seed's tuning study is kept, so a long run resumes.
             The models themselves are not saved: the protocol reports a score, and
             the bundle that ships is the one ``admetus train`` writes.
@@ -226,6 +237,7 @@ def run_endpoint(
     Returns:
         The :class:`OfficialResult`.
     """
+    protocol_seeds = protocol_seeds if protocol_seeds is not None else len(seeds)
     runs: list[SeedRun] = []
     failures: list[dict[str, Any]] = []
     for seed in seeds:
@@ -272,7 +284,7 @@ def run_endpoint(
 
     result = OfficialResult(
         key=endpoint.key, metric=endpoint.metric, runs=runs, failures=failures, tuned=tune,
-        n_seeds_requested=len(seeds),
+        n_seeds_requested=len(seeds), protocol_seeds=protocol_seeds,
     )
     log.info("%s", result.describe())
     return result

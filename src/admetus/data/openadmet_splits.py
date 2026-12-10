@@ -150,6 +150,20 @@ CHALLENGES: dict[str, Challenge] = {
 }
 
 
+def challenge_for_endpoint(key: str) -> str | None:
+    """The selector a report's ``endpoint`` corresponds to, if any.
+
+    The two differ on purpose -- ``--endpoint pxr`` selects, and the result is
+    recorded under ``pxr_challenge`` so it cannot be confused with the registered
+    ``pxr_*`` depositions -- which makes a report's key something a caller cannot
+    simply pass back. This maps it, and the report carries the selector too.
+    """
+    for selector, challenge in CHALLENGES.items():
+        if challenge.key == key:
+            return selector
+    return None
+
+
 def get_challenge(key: str) -> Challenge:
     """Look up a challenge, or refuse.
 
@@ -191,9 +205,14 @@ def fetch_challenge(key: str, directory: Path, overwrite: bool = False) -> list[
 def _read(path: Path, published: ChallengeFile) -> tuple[list[str], list[str], list[float]]:
     """One challenge CSV, as ids, SMILES and labels.
 
-    A row whose label is missing is dropped and counted rather than defaulted: the
-    published test set is what the leaderboard scored, and a row scored against a
-    made-up label would quietly change the denominator.
+    An unreadable row is **refused**, not dropped. This is the one reader whose
+    output is put beside a third party's leaderboard, and a score is only over the
+    same compounds if every published row is there. Dropping silently would shrink
+    the denominator the comparability check measures against, so the check would pass
+    by construction -- and the published file is a moving target, since the dataset's
+    own changelog already records one correction.
+
+    :mod:`admetus.data.benchmark` refuses the same way for the TDC splits.
     """
     import csv
 
@@ -212,25 +231,30 @@ def _read(path: Path, published: ChallengeFile) -> tuple[list[str], list[str], l
             )
 
     ids, smiles, labels = [], [], []
-    for index, row in enumerate(rows):
+    for number, row in enumerate(rows, start=2):
         text = (row.get(LABEL_COLUMN) or "").strip()
         structure = (row.get(SMILES_COLUMN) or "").strip()
-        if not text or not structure:
-            continue
+        if not structure:
+            raise InputDataError(f"{path.name} line {number}: no structure")
         try:
             value = float(text)
         except ValueError:
-            continue
-        ids.append((row.get(ID_COLUMN) or str(index)).strip())
+            raise InputDataError(
+                f"{path.name} line {number}: {LABEL_COLUMN} {text!r} is not a number. "
+                "This is a published split scored against a public leaderboard, so a "
+                "row that cannot be read is refused rather than dropped: a score over "
+                "fewer compounds is not a score over the published set."
+            ) from None
+        ids.append((row.get(ID_COLUMN) or f"row{number}").strip())
         smiles.append(structure)
         labels.append(value)
 
     if len(rows) != published.n_rows:
-        log.warning(
-            "%s holds %d row(s), the pinned split records %d. The published file may "
-            "have been revised; the digest check would have caught a change, so this "
-            "is a bookkeeping disagreement rather than different bytes.",
-            path.name, len(rows), published.n_rows,
+        raise InputDataError(
+            f"{path.name} holds {len(rows)} row(s), the pinned split records "
+            f"{published.n_rows}. The digest matched, so these are the bytes that were "
+            "pinned and the recorded count is wrong; fix the count rather than scoring "
+            "against a denominator nothing checked."
         )
     return ids, smiles, labels
 
@@ -276,17 +300,24 @@ def load_challenge_split(key: str, directory: Path) -> OfficialSplit:
         task="regression",
         provenance=provenance,
     )
+    # `n_test` is the pinned published count, not `len(test_smiles)`. It reaches
+    # `SeedRun.n_test_published`, which `scored_every_published_row` compares against
+    # the rows actually scored; taking both sides from the same post-read list would
+    # make that comparison true by construction and `comparable_with_leaderboard`
+    # meaningless. They are equal here because `_read` refuses rather than drops --
+    # which is the point, not a coincidence to rely on.
     return OfficialSplit(
         key=challenge.key,
         dataset=dataset,
         holdout=holdout,
         n_train_val=len(train_smiles),
-        n_test=len(test_smiles),
+        n_test=challenge.n_test,
     )
 
 
 __all__ = [
     "CHALLENGES",
+    "challenge_for_endpoint",
     "CHALLENGE_SEEDS",
     "Challenge",
     "ChallengeFile",

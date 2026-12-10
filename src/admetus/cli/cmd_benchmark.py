@@ -169,6 +169,7 @@ def run_command(
                 result = run_endpoint(
                     endpoint, split, seeds=chosen_seeds, folds=folds, tune=tune,
                     time_budget=budget if tune else None, num_threads=jobs,
+                    protocol_seeds=len(bench.OFFICIAL_SEEDS),
                     work_dir=Path(work_dir) / endpoint.key if work_dir else None,
                 )
             except AdmetusError as exc:

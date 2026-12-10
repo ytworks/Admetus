@@ -58,10 +58,17 @@ LOW_CONFIDENCE_ROWS = 600
 class DatasetFile:
     """One published file, where it is fetched from and how it is read.
 
-    Separate from :class:`Endpoint` because the two are not one-to-one. A TDC dataset
-    is one file per endpoint, but an OpenADMET deposition can carry several endpoints,
-    and nine endpoints sharing one download must resolve to one path on disk or the
-    same bytes are fetched nine times under nine names.
+    Separate from :class:`Endpoint` because a file's identity is not an endpoint's.
+    The TDC path can build both from the key -- the URL from the Dataverse id, the
+    filename from ``<key>.tab`` -- and the OpenADMET depositions can do neither: the
+    URL is a path inside a pinned commit and the name on disk has to be chosen, since
+    two collections publish files of the same basename.
+
+    It also means several endpoints *may* share one file without fetching the same
+    bytes repeatedly under different names. The registry as it stands does not: all
+    46 depositions are one file to one endpoint. The separation is for the first two
+    reasons, which are live; the third is a property the shape allows, not one it is
+    paying for today.
     """
 
     name: str
@@ -250,7 +257,12 @@ def _coerce(
     output_range = raw.get("output_range")
     return Endpoint(
         key=raw["key"],
-        tdc_name=raw.get("tdc_name") or raw["key"],
+        # Required where it means something. It names the published dataset and the
+        # split-archive directory (`benchmark.split_directory` lowercases it), so a
+        # TDC entry that omits it used to fail at load and would now resolve to the
+        # key -- and `benchmark run` would report a missing split file for a
+        # directory nobody ever published.
+        tdc_name=raw["tdc_name"] if source == TDC else (raw.get("tdc_name") or raw["key"]),
         source=source,
         dataverse_id=dataverse_id,
         datafile=datafile,
@@ -262,9 +274,9 @@ def _coerce(
         in_official_group=bool(raw["in_official_group"]),
         description=raw["description"],
         expected_rows=raw.get("expected_rows"),
-        # A shared deposition's digest belongs to the file, and every endpoint reading
-        # it carries the same value so the use-time check in `loader.load` and the
-        # per-endpoint re-fetch instruction both keep working.
+        # The digest belongs to the file. Copying it onto the endpoint keeps the
+        # use-time check in `loader.load` and the per-endpoint re-fetch instruction
+        # working unchanged, and stays correct if two endpoints ever share a file.
         sha256=raw.get("sha256") if datafile is None else datafile.sha256,
         label_name=raw.get("label_name"),
         transform=raw.get("transform"),
@@ -287,8 +299,24 @@ def _read_datasets(raw: dict[str, Any]) -> dict[str, DatasetFile]:
     base = str(repository.get("base_url", "")).rstrip("/")
     commit = repository.get("commit")
 
+    # The same allowlist `_coerce` applies to endpoints. Without it a typo is silent
+    # and expensive: `sha_256:` leaves `sha256` None, which skips the fetch-time check
+    # *and* the use-time one in `loader.load`, so a model trains on unverified bytes
+    # while its record claims a pinned provenance. `fmt:` misspelled sends a parquet
+    # file down the TSV reader. Rule 6 says a mismatch is refused; this is the case
+    # where there would be nothing to mismatch against.
+    known = {"name", "url", "path", "filename", "sha256", "bytes", "fmt",
+             "smiles_column", "id_column"}
     files: dict[str, DatasetFile] = {}
     for entry in raw.get("datasets") or []:
+        unknown = set(entry) - known
+        if unknown:
+            raise UsageError(
+                f"dataset {entry.get('name')!r} has unknown fields: {sorted(unknown)}"
+            )
+        fmt = entry.get("fmt", "tsv")
+        if fmt not in ("tsv", "parquet"):
+            raise UsageError(f"dataset {entry.get('name')!r} has unknown format {fmt!r}")
         name = entry["name"]
         if name in files:
             raise UsageError(f"duplicate dataset name {name!r} in the registry")
@@ -305,7 +333,7 @@ def _read_datasets(raw: dict[str, Any]) -> dict[str, DatasetFile]:
             url=url,
             filename=entry["filename"],
             sha256=entry.get("sha256"),
-            fmt=entry.get("fmt", "tsv"),
+            fmt=fmt,
             smiles_column=entry.get("smiles_column"),
             id_column=entry.get("id_column"),
         )
@@ -327,6 +355,15 @@ def load_registry(source: str = TDC) -> dict[str, Endpoint]:
     filename = REGISTRY_FILES[source]
     text = resources.files("admetus.data").joinpath(filename).read_text(encoding="utf-8")
     raw = yaml.safe_load(text)
+    # The file names the source it is for, and it is loaded under a source taken
+    # from REGISTRY_FILES. A disagreement means the mapping is wrong, which would
+    # otherwise load one registry's endpoints under the other's name -- the exact
+    # mixing the rest of this separation exists to prevent.
+    declared = raw.get("source", TDC)
+    if declared != source:
+        raise UsageError(
+            f"{filename} declares source {declared!r} but is registered as {source!r}"
+        )
     defaults = raw.get("defaults") or {}
     datafiles = _read_datasets(raw)
 

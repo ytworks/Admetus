@@ -8,6 +8,7 @@ boosters come back, and that the study resumes.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -421,11 +422,36 @@ def test_two_sources_sharing_a_key_and_a_row_count_get_different_studies():
     assert tdc != openadmet
 
 
-def test_the_source_defaults_so_existing_tdc_studies_keep_their_names():
-    """A default that changed the name would discard every study already on disk."""
-    assert tuning.study_name("herg", **_SETTINGS) == tuning.study_name(
-        "herg", source="tdc", **_SETTINGS
-    )
+def test_adding_the_source_did_not_move_the_existing_study_names():
+    """A study database on disk from before this change must still be reachable.
+
+    Asserting that the default equals the explicit value proves nothing -- it would
+    hold however the name were computed. What has to hold is that the *digest* is
+    the one the previous signature produced, so this pins the literal name for a
+    known input. If the signature changes again, this fails and the cost (every TDC
+    endpoint tunes from zero once) is a decision rather than a surprise.
+    """
+    expected = "admetus-herg-" + hashlib.blake2b(
+        "|".join(
+            str(x) for x in (
+                _SETTINGS["feature_set"], _SETTINGS["n_columns"], _SETTINGS["n_folds"],
+                _SETTINGS["params"].get("objective"), _SETTINGS["params"].get("metric"),
+                round(float(_SETTINGS["params"].get("scale_pos_weight", 1.0)), 4),
+                _SETTINGS["params"].get("learning_rate"),
+                _SETTINGS["seed"], _SETTINGS["fold_signature"],
+            )
+        ).encode(),
+        digest_size=5,
+    ).hexdigest()
+    assert tuning.study_name("herg", **_SETTINGS) == expected
+    assert tuning.study_name("herg", source="tdc", **_SETTINGS) == expected
+
+
+def test_the_default_source_matches_the_registry_s():
+    """`tuning` spells the default out rather than importing it; keep them equal."""
+    from admetus.data.registry import TDC
+
+    assert tuning.DEFAULT_SOURCE == TDC
 
 
 def test_the_study_name_still_distinguishes_everything_it_did_before():

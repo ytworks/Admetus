@@ -77,9 +77,6 @@ FIXED_MTIME = 0
 #: database, for one -- is a by-product of training and is not published.
 PUBLISHED_SUFFIXES = (".json", ".npz", ".txt")
 
-#: Where the TDC release's manifest lives, by convention, when no location is given.
-DEFAULT_MANIFEST_URL: str = default_manifest_url(TDC)  # type: ignore[assignment]
-
 
 @dataclass(frozen=True)
 class PublishedFile:
@@ -287,9 +284,16 @@ def read_manifest(location: str, directory: Path, source: str = TDC) -> tuple[di
     # installed, because its keys mean something else.
     declared = manifest.get("source", TDC)
     if declared != source:
+        # `declared` is manifest content, which came off the network. Naming a
+        # command built from it would print `admetus banana models pull` for a
+        # manifest that says so, and PROGRESS.md is explicit that pointing an
+        # automated caller at a command that does not exist is worse than silence.
+        remedy = (
+            f" Install it with '{command_for(declared)} models pull' instead."
+            if declared in REGISTRY_FILES else ""
+        )
         raise NetworkError(
-            f"{location} is a manifest for the {declared!r} source, not {source!r}. "
-            f"Install it with '{command_for(declared)} models pull' instead."
+            f"{location} is a manifest for the {declared!r} source, not {source!r}.{remedy}"
         )
     return manifest, base
 
@@ -524,16 +528,15 @@ def install(
 
 
 __all__ = [
-    "DEFAULT_MANIFEST_URL",
-    "RELEASED_SOURCES",
     "MANIFEST_FILE",
+    "RELEASED_SOURCES",
     "RESERVED_NAMES",
-    "default_manifest_url",
-    "manifest_file",
     "PublishedBundle",
     "PublishedFile",
     "build",
+    "default_manifest_url",
     "install",
+    "manifest_file",
     "pack_bundle",
     "read_manifest",
 ]

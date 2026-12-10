@@ -415,8 +415,16 @@ def openadmet_endpoint(key: str = "logd") -> Endpoint:
     """A real OpenADMET key, with the fixture's own data behind it.
 
     A real key because the CLI resolves ``--endpoint`` through the registry; the
-    fixture's data because the published deposition is 26,425 rows and this is a
-    test.
+    fixture's data because the published deposition is 26,425 rows and this is a test.
+
+    The task and the metric are taken from the registry rather than chosen, even
+    though a classification fixture would be easier to generate labels for. Nothing
+    in the pipeline cross-checks a bundle's recorded task against the registry --
+    `verify` checks the spec, the columns, the fingerprint, the boosters and the
+    source, not the task -- so a fixture that disagreed would install, verify and
+    serve, and `admetus openadmet endpoints --json` would advertise a column in log
+    units while the bundle emitted a probability into it. The fixture must not pin
+    that gap as acceptable.
     """
     from admetus.data.registry import OPENADMET, DatasetFile, get_endpoint
 
@@ -432,11 +440,34 @@ def openadmet_endpoint(key: str = "logd") -> Endpoint:
         ),
         target=published.target,
         endpoint_type=published.endpoint_type,
-        task="classification",
-        metric="auroc",
+        task=published.task,
+        metric=published.metric,
         unit=published.unit,
         in_official_group=False,
         description="synthetic fixture standing in for an OpenADMET deposition",
+    )
+
+
+def openadmet_dataset(n: int = 420) -> Dataset:
+    """The synthetic molecules with a continuous label, since every OpenADMET
+    endpoint is a regression.
+
+    The label stays a function of the structure, for the reason the classification
+    fixture's docstring gives: a label independent of the structure leaves the model
+    nothing to learn and the metrics come out at chance.
+    """
+    base = synthetic_dataset(n)
+    return Dataset(
+        key="logd",
+        ids=base.ids,
+        smiles=base.smiles,
+        # The binary label becomes a separation of two populations with overlap, so
+        # the regression has signal without being trivially invertible.
+        y=np.asarray(
+            [2.0 + 1.5 * y + 0.1 * (i % 7) for i, y in enumerate(base.y)], dtype=float
+        ),
+        task="regression",
+        provenance=dict(base.provenance),
     )
 
 
@@ -444,7 +475,7 @@ def openadmet_endpoint(key: str = "logd") -> Endpoint:
 def trained_openadmet(tmp_path_factory):
     directory = tmp_path_factory.mktemp("openadmet-models")
     model = train_endpoint(
-        openadmet_endpoint(), synthetic_dataset(), folds=3, seed=0, tune=False,
+        openadmet_endpoint(), openadmet_dataset(), folds=3, seed=0, tune=False,
         num_threads=2, bootstrap_resamples=50,
     )
     path = bundle_save.save(model, directory)
@@ -458,6 +489,15 @@ def test_an_openadmet_bundle_trains_and_records_its_source(trained_openadmet):
     assert meta["endpoint"]["key"] == "logd"
     assert meta["endpoint"]["target"] == "LogD"
     assert path.name == "logd"
+    # What the bundle records has to be what the registry advertises, because the
+    # output-column schema callers plan from is built from the registry while the
+    # values come from the bundle.
+    from admetus.data.registry import OPENADMET, get_endpoint
+
+    published = get_endpoint("logd", OPENADMET)
+    assert meta["endpoint"]["task"] == published.task
+    assert meta["endpoint"]["metric"] == published.metric
+    assert meta["endpoint"]["unit"] == published.unit
 
 
 def test_an_openadmet_bundle_verifies_in_its_own_root_and_not_the_other(trained_openadmet):

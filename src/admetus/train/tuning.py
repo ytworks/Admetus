@@ -122,6 +122,11 @@ class TuneResult:
 #: inside it.
 STUDIES_DIR = "studies"
 
+#: The source a study name omits from its signature, so the names already on disk do
+#: not move. Spelled out rather than imported from `admetus.data.registry`, which
+#: this module does not otherwise depend on; the two are pinned together by test.
+DEFAULT_SOURCE = "tdc"
+
 
 def booster_dir(models_dir: Path, study: str) -> Path:
     """Where one study keeps each trial's per-fold boosters.
@@ -193,7 +198,7 @@ def study_name(
     params: dict[str, Any],
     seed: int = 0,
     fold_signature: str = "",
-    source: str = "tdc",
+    source: str = DEFAULT_SOURCE,
 ) -> str:
     """Name a study after the settings that decide whether its trials still apply.
 
@@ -220,9 +225,14 @@ def study_name(
     """
     import hashlib
 
+    # The default source contributes nothing, so every study name already on disk
+    # keeps its digest. Prepending "tdc|" unconditionally would rename all 29 TDC
+    # studies and strand their trials -- a cost paid for no separation, since the
+    # thing being separated from did not exist when they were written.
+    discriminator = () if source == DEFAULT_SOURCE else (source,)
     signature = "|".join(
         str(x) for x in (
-            source,
+            *discriminator,
             feature_set,
             n_columns,
             n_folds,

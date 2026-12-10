@@ -177,7 +177,8 @@ def package_command(
 @models_dir_option
 @click.option(
     "--from", "source", default=None, metavar="URL_OR_PATH",
-    help="Manifest to install from. Defaults to the latest release's manifest.",
+    help="Manifest to install from. Defaults to the latest release's manifest for "
+         "sources that have one; required for sources that do not.",
 )
 @click.option("--overwrite", is_flag=True, help="Reinstall endpoints that already have a bundle.")
 @json_option
@@ -193,8 +194,10 @@ def pull_command(
     loader applies -- so a bundle built against a different feature space fails here
     rather than at prediction time.
 
-    No release has been published yet, so this reports a download failure until one
-    exists. Train locally with 'admetus train' in the meantime.
+    Sources differ in what they have to pull. The Therapeutics Data Commons models
+    are published as a release and are the default. A source with no release yet
+    has no default and asks for --from, which also installs a manifest built locally
+    by 'models package'.
     """
     setup_logging(ctx)
 
@@ -226,7 +229,11 @@ def pull_command(
         failed = [r for r in results if r.get("ok") is False]
         payload = {
             "ok": not failed,
-            "source": where,
+            # `source` means the dataset source everywhere else on the wire -- the
+            # manifest's own field, the bundle record's, `endpoints --json`'s. This
+            # is the location pulled from, so it is not called that.
+            "manifest": where,
+            "source": dataset_source,
             "models_dir": str(directory),
             "manifest_created_at": manifest.get("created_at"),
             "n_installed": sum(1 for r in results if r["installed"]),

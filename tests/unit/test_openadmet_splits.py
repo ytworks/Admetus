@@ -93,13 +93,36 @@ def test_a_file_without_the_label_column_is_refused(split_dir):
         splits.load_challenge_split("pxr", split_dir)
 
 
-def test_a_row_with_no_label_is_dropped_rather_than_defaulted(split_dir):
+def test_a_row_with_no_label_is_refused_rather_than_dropped(split_dir):
+    """Dropping would shrink the denominator the comparability check measures against.
+
+    `SeedRun.scored_every_published_row` compares the rows scored with the published
+    count. If an unreadable row were dropped, both sides would come from the same
+    shortened list and the check would pass by construction -- so a score over 512
+    compounds would be reported as comparable with a leaderboard over 513.
+    """
     challenge = splits.CHALLENGES["pxr"]
     (split_dir / challenge.test[1].name).write_text(
         "Molecule Name,SMILES,pEC50\nT-2,CCCO,\n", encoding="utf-8"
     )
+    with pytest.raises(InputDataError, match="is not a number"):
+        splits.load_challenge_split("pxr", split_dir)
+
+
+def test_the_published_count_is_the_denominator_not_what_survived_reading(split_dir):
+    """`n_test` is what the split was pinned to hold."""
     split = splits.load_challenge_split("pxr", split_dir)
-    assert split.n_test == 1
+    assert split.n_test == splits.CHALLENGES["pxr"].n_test
+
+
+def test_a_row_count_that_disagrees_with_the_pin_is_refused(split_dir):
+    """The digest matched, so the bytes are right and the recorded count is wrong."""
+    challenge = splits.CHALLENGES["pxr"]
+    (split_dir / challenge.test[0].name).write_text(
+        "Molecule Name,SMILES,pEC50\nT-1,c1ccccc1,5.5\nT-9,CCO,5.0\n", encoding="utf-8"
+    )
+    with pytest.raises(InputDataError, match="the pinned split records"):
+        splits.load_challenge_split("pxr", split_dir)
 
 
 def test_the_endpoint_the_challenge_defines_is_regression_on_mae():
@@ -186,3 +209,53 @@ def test_the_refusal_happens_before_anything_is_downloaded(runner, monkeypatch):
     )
     assert result.exit_code != 0
     assert called == []
+
+
+def test_an_incomplete_run_is_not_reported_as_ok(runner, monkeypatch, tmp_path):
+    """The report and the exit status have to say the same thing.
+
+    This is the one command whose output is put beside a third party's leaderboard,
+    so a run that completed two of five seeds must not exit 0 claiming ok. The TDC
+    command carries a comment recording that it shipped this bug once.
+    """
+    import json as _json
+
+    from admetus.cli.main import cli
+    from admetus.train import official
+
+    class ShortResult:
+        def to_dict(self):
+            return {"endpoint": "pxr_challenge", "n_seeds": 2, "mean": 0.5,
+                    "comparable_with_leaderboard": False}
+
+        def describe(self):
+            return "pxr_challenge: 2 of 5"
+
+    monkeypatch.setattr(splits, "load_challenge_split", lambda *a, **k: object())
+    monkeypatch.setattr(official, "run_endpoint", lambda *a, **k: ShortResult())
+    report = tmp_path / "r.json"
+    result = runner.invoke(cli, [
+        "openadmet", "benchmark", "run", "--endpoint", "pxr",
+        "--report", str(report), "--data-dir", str(tmp_path),
+    ])
+    assert result.exit_code == 2
+    assert _json.loads(report.read_text())["ok"] is False
+
+
+def test_a_seed_count_outside_the_protocol_is_refused(runner, tmp_path):
+    """`--seeds 7` used to be truncated to 5 and then called comparable."""
+    from admetus.cli.main import cli
+
+    for bad in ("0", "7"):
+        result = runner.invoke(cli, [
+            "openadmet", "benchmark", "run", "--endpoint", "pxr",
+            "--seeds", bad, "--data-dir", str(tmp_path),
+        ])
+        assert result.exit_code != 0
+        assert "--seeds must be between" in result.output
+
+
+def test_the_report_key_maps_back_to_a_selector():
+    """`--endpoint pxr` selects; the report records `pxr_challenge`."""
+    assert splits.challenge_for_endpoint("pxr_challenge") == "pxr"
+    assert splits.challenge_for_endpoint("logd") is None

@@ -41,12 +41,19 @@ from admetus.cli.cmd_predict import predict_command
 from admetus.cli.cmd_train import evaluate_command, train_command
 from admetus.data.registry import OPENADMET
 
-#: Subcommands of ``models`` that work for this source.
+#: Subcommands of ``models`` this source offers. Every one of them, today -- it is
+#: an allowlist rather than a filter, so a subcommand added later is opted in
+#: deliberately instead of appearing here because nobody looked. `_models_group`
+#: raises at import if a name here stops existing, which is the point.
 OPENADMET_MODEL_COMMANDS = ("list", "show", "package", "pull")
 
 
 def _models_group() -> click.Group:
-    """``models`` with only the subcommands that mean something for this source."""
+    """``models``, rebuilt from the subcommands this source opts into.
+
+    A separate group object rather than the shared one, so the set can differ from
+    the top-level ``models`` without either having to know about the other.
+    """
     group = click.Group(
         "models",
         help="Inspect and package the OpenADMET model bundles.",

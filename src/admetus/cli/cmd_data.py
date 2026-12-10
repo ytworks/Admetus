@@ -51,9 +51,12 @@ def fetch_command(
     verify_only: bool,
     as_json: bool,
 ) -> None:
-    """Download datasets from Harvard Dataverse into a local directory.
+    """Download the selected source's datasets into a local directory.
 
-    The files are published one per dataset, so this needs nothing beyond HTTP.
+    Where they come from is the source's business, not this command's: the
+    Therapeutics Data Commons sets are on Harvard Dataverse, the OpenADMET ones are
+    files of a pinned commit of the data-catalogs repository. Either way they are
+    plain HTTP, one file at a time.
 
     Each dataset's digest is pinned in the registry, and a file that does not match
     is refused rather than adopted, so an upstream revision cannot silently become

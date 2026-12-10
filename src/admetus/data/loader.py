@@ -119,13 +119,23 @@ def _read_rows(path: Path, fetch_command: str) -> tuple[list[str], list[list[str
     return header, rows
 
 
-def _read_parquet(path: Path, fetch_command: str) -> tuple[list[str], list[list[str]]]:
+def _read_parquet(
+    path: Path, fetch_command: str, wanted: tuple[str, ...]
+) -> tuple[list[str], list[list[str]]]:
     """Read a parquet file into the same header-and-rows shape as the TSV path.
 
-    Values are stringified so the single normalization loop below handles both
-    formats. That costs a pass over a few tens of thousands of rows and buys one
-    code path for missing labels, short rows and the no-substitution rule, which is
-    where the behaviour that matters lives.
+    Values are stringified so one normalization loop serves both formats. That buys
+    a single code path for missing labels, short rows and the no-substitution rule,
+    which is where the behaviour that matters lives, and it costs nothing in
+    precision: ``str`` of a float is ``repr``, the shortest decimal that round-trips,
+    so ``float(str(x)) == x`` for every finite double and the label comes back
+    bit-for-bit.
+
+    Only the columns the endpoint declares are read. The depositions carry up to a
+    dozen columns an endpoint never looks at -- fit statistics, other assays' values
+    -- and materialising them costs a Python string per cell for nothing. It also
+    means a duplicate or unreadable column elsewhere in the file cannot take down an
+    endpoint that does not use it.
     """
     if not path.is_file():
         raise InputDataError(f"dataset file is missing: {path}. Run '{fetch_command}' first.")
@@ -137,14 +147,43 @@ def _read_parquet(path: Path, fetch_command: str) -> tuple[list[str], list[list[
             "Install the training extra: pip install 'admetus[train]'"
         ) from exc
 
-    table = pq.read_table(path)
-    header = list(table.column_names)
-    columns = [table.column(name).to_pylist() for name in header]
+    available = set(pq.read_schema(path).names)
+    missing = [name for name in wanted if name not in available]
+    if missing:
+        raise InputDataError(
+            f"{path.name} has no column(s) {missing}, which its registry entry names. "
+            f"Columns present: {sorted(available)}"
+        )
+    header = list(dict.fromkeys(wanted))
+    table = pq.read_table(path, columns=header)
+    try:
+        columns = [table.column(name).to_pylist() for name in header]
+    except Exception as exc:  # noqa: BLE001 - an ambiguous or unreadable column
+        raise InputDataError(f"{path.name}: a declared column could not be read: {exc}") from exc
     rows = [
         ["" if value is None else str(value) for value in row]
         for row in zip(*columns)
     ]
     return header, rows
+
+
+def _declared_columns(endpoint: Endpoint) -> tuple[str, ...]:
+    """The columns an endpoint's registry entry names, in header order.
+
+    A parquet endpoint must declare all of them: there is no candidate-list fallback
+    on this path, because the fallback for the identifier is the row index, and a
+    positional identifier makes `fold_signature` -- and so every tuning study name --
+    depend on how the file happens to be sorted.
+    """
+    datafile = endpoint.datafile
+    names = [
+        (datafile.smiles_column if datafile else None),
+        (datafile.id_column if datafile else None),
+        endpoint.label_name,
+    ]
+    if endpoint.species_filter:
+        names.append("Species")
+    return tuple(n for n in names if n)
 
 
 def _declared_or_pick(
@@ -218,7 +257,7 @@ def load(endpoint: Endpoint, directory: Path, verify_digest: bool = True) -> Dat
                 f"{endpoint.key} --overwrite'."
             )
     if endpoint.dataset_format == "parquet":
-        header, rows = _read_parquet(path, fetch_command)
+        header, rows = _read_parquet(path, fetch_command, _declared_columns(endpoint))
     else:
         header, rows = _read_rows(path, fetch_command)
     n_raw = len(rows)
