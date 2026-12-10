@@ -267,7 +267,11 @@ def test_the_report_carries_the_selector_as_well_as_the_endpoint_key():
     """
     import json as _json
 
-    report = _json.loads(pathlib.Path("docs/openadmet-challenge-report.json").read_text())
+    # Relative to this file, not to the working directory: run from anywhere else
+    # the relative path resolved to nothing and the test failed with
+    # FileNotFoundError rather than telling anyone what was wrong.
+    root = pathlib.Path(__file__).resolve().parents[2]
+    report = _json.loads((root / "docs" / "openadmet-challenge-report.json").read_text())
     row = report["results"][0]
     assert row["endpoint"] == splits.CHALLENGES["pxr"].key
     assert row["challenge"] == "pxr"

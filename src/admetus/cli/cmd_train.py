@@ -24,7 +24,7 @@ from admetus.cli.options import (
 )
 from admetus.data import loader, splits
 from admetus.data.registry import command_for, resolve_keys
-from admetus.errors import EXIT_NO_MODEL, AdmetusError
+from admetus.errors import EXIT_NO_MODEL, EXIT_USAGE, AdmetusError
 from admetus.logging import get_logger
 from admetus.train import tuning
 from admetus.train.trainer import train_endpoint
@@ -212,12 +212,23 @@ def evaluate_command(
         present = set(available(directory))
         rows = []
         missing = []
+        mismatched: list[dict[str, str]] = []
         for endpoint in selected:
             if endpoint.key not in present:
                 missing.append(endpoint.key)
                 continue
             path = directory / endpoint.key
             meta = read_metadata(path)
+            # The directory name is the only thing that said this bundle is this
+            # endpoint's. Reporting its held-out score under a name it does not
+            # carry is how a mix-up becomes a published number.
+            recorded = (meta.get("endpoint") or {}).get("key")
+            if recorded != endpoint.key:
+                mismatched.append({
+                    "endpoint": endpoint.key,
+                    "error": f"the bundle in {path} is for {recorded!r}, not {endpoint.key!r}",
+                })
+                continue
             metrics = meta.get("metrics") or {}
             # A record written before the shipped cutoff was evaluated carries only
             # `mcc_at_best_threshold`, which was chosen by searching the held-out
@@ -251,11 +262,16 @@ def evaluate_command(
             # model had been evaluated, which is the one thing it needs to know
             # is false.
             emit({
-                "ok": bool(rows),
+                # A mix-up is not a result. Reporting ok:true beside a bundle that
+                # is not the endpoint's would be the same mistake as reporting its
+                # score under that endpoint's name.
+                "ok": bool(rows) and not mismatched,
                 "models_dir": str(directory),
                 "n_models": len(rows),
                 "n_missing": len(missing),
                 "missing": missing,
+                "n_mismatched": len(mismatched),
+                "mismatched": mismatched,
                 "results": rows,
                 "remediation": (
                     None if rows
@@ -263,9 +279,18 @@ def evaluate_command(
                     else None
                 ),
             })
+            if mismatched:
+                raise SystemExit(EXIT_USAGE)
             if not rows:
                 raise SystemExit(EXIT_NO_MODEL)
             return
+        # Reported before the no-rows exit: a directory whose only bundle is in the
+        # wrong place is not an empty directory, and saying "no trained models"
+        # would send the operator to retrain something they already have.
+        for entry in mismatched:
+            click.echo(f"MISMATCH {entry['endpoint']}: {entry['error']}", err=True)
+        if mismatched:
+            raise SystemExit(EXIT_USAGE)
         if not rows:
             click.echo(f"no trained models in {directory}")
             if missing:
@@ -296,6 +321,8 @@ def evaluate_command(
                 f"\n{len(missing)} endpoint(s) have no trained model yet: "
                 f"{', '.join(missing[:6])}{' ...' if len(missing) > 6 else ''}"
             )
+        if mismatched:
+            raise SystemExit(EXIT_USAGE)
 
     run_guarded(body, as_json=as_json)
 

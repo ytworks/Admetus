@@ -60,7 +60,7 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
                 "spec_sha256": meta["featurizer"]["spec_sha256"],
             }
             if do_verify:
-                ok, found = verify(path, expect_source=source_of(ctx))
+                ok, found = verify(path, expect_source=source_of(ctx), expect_key=key)
                 entry["verified"] = ok
                 entry["problems"] = found
                 problems += 0 if ok else 1

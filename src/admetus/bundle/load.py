@@ -248,6 +248,7 @@ def verify(
     check_fingerprint: bool = True,
     check_boosters: bool = True,
     expect_source: str | None = None,
+    expect_key: str | None = None,
 ) -> tuple[bool, list[str]]:
     """Check a bundle without loading it for prediction.
 
@@ -266,6 +267,12 @@ def verify(
             Their feature counts are compared with the retained basis too, because
             an intact booster from another feature preset loads perfectly and then
             predicts on the wrong width.
+        expect_key: Refuse a bundle whose record names a different endpoint than the
+            directory holding it. Every caller finds a bundle by building
+            ``<models-dir>/<key>``, so a bundle in the wrong directory answers under
+            a name that is not its own: dropping the `logd` bundle into `ahr_ec50/`
+            made ``predict --endpoint ahr_ec50`` return logD values and exit 0.
+            `manifest.install` has always checked this; nothing else did.
         expect_source: Refuse a bundle that records a different dataset source.
             ``None`` skips the check. Two sources keep separate models directories,
             so a bundle in the wrong one arrived by hand or by a mistaken manifest;
@@ -281,6 +288,14 @@ def verify(
         meta = read_metadata(directory)
     except ModelError as exc:
         return False, [str(exc)]
+
+    recorded_key = ((meta.get("endpoint") or {}).get("key"))
+    if expect_key is not None and recorded_key != expect_key:
+        problems.append(
+            f"this bundle is for {recorded_key!r} but sits in a directory named "
+            f"{expect_key!r}. Every caller reaches a bundle by that directory name, so "
+            "serving it would answer one endpoint's question with another's model."
+        )
 
     if expect_source is not None:
         if bundle_source(meta) != expect_source:
@@ -383,9 +398,11 @@ def load(
 
     # The boosters are loaded immediately below, so verifying them here would read
     # every file twice.
+    # The directory name is how every caller addressed this bundle, so it is part of
+    # what has to be true about it -- not an optional extra the caller may pass.
     ok, problems = verify(
         path, check_fingerprint=check_fingerprint, check_boosters=False,
-        expect_source=expect_source,
+        expect_source=expect_source, expect_key=path.name,
     )
     if not ok:
         raise SpecMismatchError(

@@ -595,3 +595,49 @@ def test_the_prediction_path_itself_checks_the_source(tmp_path):
     with pytest.raises(SpecMismatchError, match="dataset source"):
         load(str(models / "dili"), check_fingerprint=False, expect_source="openadmet")
     load.cache_clear()
+
+
+def test_a_bundle_under_the_wrong_name_is_refused_everywhere_it_is_reached(tmp_path):
+    """A bundle is addressed by its directory name, so that name is part of its identity.
+
+    Dropping one endpoint's bundle into another's directory made
+    `predict --endpoint <other>` return the first one's values and exit 0, and
+    `evaluate` print that score under the other's name. `manifest.install` had
+    always checked this after unpacking; nothing that *read* a bundle did.
+    """
+    from admetus.bundle.load import load, verify
+    from admetus.errors import SpecMismatchError
+
+    models = tmp_path / "models"
+    make_bundle(models, key="dili")
+    (models / "dili").rename(models / "ames")
+
+    ok, problems = verify(models / "ames", check_fingerprint=False, expect_key="ames")
+    assert not ok
+    assert any("is for 'dili'" in p for p in problems)
+
+    load.cache_clear()
+    with pytest.raises(SpecMismatchError, match="sits in a directory named 'ames'"):
+        load(str(models / "ames"), check_fingerprint=False)
+    load.cache_clear()
+
+
+def test_pull_replaces_a_misplaced_bundle_rather_than_calling_it_present(tmp_path):
+    """`pull` is the command someone reaches for to repair a models directory.
+
+    It used to verify the bundle on its own terms, find it sound, and report
+    "already present" -- leaving the mix-up exactly where it was.
+    """
+    models = tmp_path / "models"
+    out = tmp_path / "out"
+    make_bundle(models, key="dili")
+    manifest = mf.build(models, out)
+    assert manifest["n_bundles"] == 1
+
+    wrong = tmp_path / "wrong"
+    make_bundle(wrong, key="dili")
+    (wrong / "dili").rename(wrong / "ames")
+
+    results = mf.install(manifest, str(out), wrong, tmp_path / "cache", keys=["dili"])
+    assert results[0]["installed"] is True
+    assert json.loads((wrong / "dili" / "bundle.json").read_text())["endpoint"]["key"] == "dili"

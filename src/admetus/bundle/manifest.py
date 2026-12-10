@@ -473,10 +473,20 @@ def install(
             # used to be skipped, so after a failed --overwrite a retry without the
             # flag reported "already present" for a bundle that does not work on
             # this install -- the one case where saying nothing is worst.
-            ok, _ = verify(target, check_fingerprint=True)
+            # `expect_key` and `expect_source` are part of the test, not extras: a
+            # bundle sitting under the wrong name verified fine on its own terms, so
+            # `pull` reported "already present" and left the mix-up in place -- the
+            # one command a user would reach for to repair it.
+            ok, _ = verify(
+                target, check_fingerprint=True, expect_source=source, expect_key=endpoint
+            )
             if ok:
                 out.append({"endpoint": endpoint, "installed": False, "reason": "already present"})
                 continue
+            log.warning(
+                "%s: the bundle already there does not verify as %s; replacing it",
+                endpoint, endpoint,
+            )
 
         remote = f"{base}/{entry['archive']}"
         archive = Path(
