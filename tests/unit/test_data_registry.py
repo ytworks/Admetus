@@ -163,3 +163,37 @@ def test_no_endpoint_declares_a_transform_a_range_or_a_pipeline():
         assert endpoint.output_range is None, endpoint.key
         assert endpoint.standardize == (), endpoint.key
         assert endpoint.featurizer_spec().standardize == (), endpoint.key
+
+
+def test_a_source_whose_endpoints_have_no_dataverse_id_still_loads():
+    """The uniqueness check must skip `None` rather than compare it.
+
+    `dataverse_id` is a TDC field, and every OpenADMET endpoint leaves it unset. A
+    check that compared them would find the second endpoint colliding with the first
+    on `None` and refuse the whole registry, so `admetus openadmet endpoints` would
+    print nothing and exit 2.
+    """
+    from admetus.data.registry import OPENADMET
+
+    endpoints = all_endpoints(OPENADMET)
+    assert len(endpoints) > 1
+    assert all(e.dataverse_id is None for e in endpoints)
+
+
+def test_a_tdc_endpoint_may_not_name_a_dataset_and_the_reverse():
+    """Each source carries its bytes one way; claiming both would make one a lie."""
+    from admetus.data.registry import OPENADMET, DatasetFile, _coerce
+
+    entry = {
+        "key": "x", "task": "regression", "metric": "mae", "unit": "u",
+        "in_official_group": False, "description": "d",
+    }
+    with pytest.raises(UsageError, match="names a dataset"):
+        _coerce({**entry, "dataverse_id": 1, "dataset": "f"}, {})
+    with pytest.raises(UsageError, match="names a dataverse id"):
+        _coerce({**entry, "dataverse_id": 1}, {}, source=OPENADMET, datafiles={})
+    with pytest.raises(UsageError, match="datasets block does not define"):
+        _coerce({**entry, "dataset": "missing"}, {}, source=OPENADMET, datafiles={})
+
+    files = {"f": DatasetFile(name="f", url="https://example.invalid/f", filename="f.parquet")}
+    assert _coerce({**entry, "dataset": "f"}, {}, source=OPENADMET, datafiles=files).key == "x"

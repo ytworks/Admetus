@@ -400,3 +400,102 @@ def test_a_holdout_that_leaves_nothing_to_measure_is_refused():
         )
 
 
+
+
+# --------------------------------------------------------------------------
+# The same cycle under the second dataset source.
+#
+# The point is not that a second registry exists but that the featurize -> train ->
+# bundle -> predict path is literally the same code, and that what a bundle records
+# is enough to keep the two apart afterwards.
+# --------------------------------------------------------------------------
+
+
+def openadmet_endpoint(key: str = "logd") -> Endpoint:
+    """A real OpenADMET key, with the fixture's own data behind it.
+
+    A real key because the CLI resolves ``--endpoint`` through the registry; the
+    fixture's data because the published deposition is 26,425 rows and this is a
+    test.
+    """
+    from admetus.data.registry import OPENADMET, DatasetFile, get_endpoint
+
+    published = get_endpoint(key, OPENADMET)
+    return Endpoint(
+        key=published.key,
+        tdc_name=published.tdc_name,
+        source=OPENADMET,
+        datafile=DatasetFile(
+            name=key, url="https://example.invalid/x.parquet", filename=f"{key}.parquet",
+            fmt="parquet", smiles_column="OPENADMET_CANONICAL_SMILES",
+            id_column="OPENADMET_INCHIKEY",
+        ),
+        target=published.target,
+        endpoint_type=published.endpoint_type,
+        task="classification",
+        metric="auroc",
+        unit=published.unit,
+        in_official_group=False,
+        description="synthetic fixture standing in for an OpenADMET deposition",
+    )
+
+
+@pytest.fixture(scope="module")
+def trained_openadmet(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("openadmet-models")
+    model = train_endpoint(
+        openadmet_endpoint(), synthetic_dataset(), folds=3, seed=0, tune=False,
+        num_threads=2, bootstrap_resamples=50,
+    )
+    path = bundle_save.save(model, directory)
+    return directory, path
+
+
+def test_an_openadmet_bundle_trains_and_records_its_source(trained_openadmet):
+    directory, path = trained_openadmet
+    meta = json.loads((path / "bundle.json").read_text(encoding="utf-8"))
+    assert meta["endpoint"]["source"] == "openadmet"
+    assert meta["endpoint"]["key"] == "logd"
+    assert meta["endpoint"]["target"] == "LogD"
+    assert path.name == "logd"
+
+
+def test_an_openadmet_bundle_verifies_in_its_own_root_and_not_the_other(trained_openadmet):
+    directory, path = trained_openadmet
+    ok, _ = bundle_load.verify(path, check_fingerprint=False, expect_source="openadmet")
+    assert ok
+    ok, problems = bundle_load.verify(path, check_fingerprint=False, expect_source="tdc")
+    assert not ok
+    assert any("dataset source" in p for p in problems)
+
+
+def test_predict_reaches_an_openadmet_bundle_only_through_its_own_group(
+    trained_openadmet, tmp_path
+):
+    """The two groups share one `predict`; the source decides what it can see."""
+    from click.testing import CliRunner
+
+    from admetus.cli.main import cli
+
+    directory, _ = trained_openadmet
+    source_csv = tmp_path / "in.csv"
+    source_csv.write_text("id,smiles\n1,CCO\n", encoding="utf-8")
+
+    bundle_load.load.cache_clear()
+    runner = CliRunner()
+    out = tmp_path / "out.csv"
+    result = runner.invoke(cli, [
+        "openadmet", "predict", "-i", str(source_csv), "-o", str(out),
+        "--models-dir", str(directory), "--endpoint", "logd",
+    ])
+    assert result.exit_code == 0, result.output
+    assert "logd" in out.read_text(encoding="utf-8").splitlines()[0]
+
+    # The same bundle, the same directory, through the other group: refused on the
+    # key, because `logd` is not a TDC endpoint.
+    result = runner.invoke(cli, [
+        "predict", "-i", str(source_csv), "-o", str(tmp_path / "x.csv"),
+        "--models-dir", str(directory), "--endpoint", "logd",
+    ])
+    assert result.exit_code != 0
+    assert "unknown endpoint 'logd'" in result.output

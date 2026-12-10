@@ -392,3 +392,53 @@ def test_counting_superseded_studies_never_fails_a_training_run():
     """Bookkeeping must not be the reason a run dies."""
     assert tuning.unreachable_trials(None, current=["a"], superseded=["b"]) == 0
     assert tuning.unreachable_trials(Path("/nonexistent/x.sqlite"), current=["a"], superseded=["b"]) == 0
+
+
+# --------------------------------------------------------------------------
+# Study identity across dataset sources.
+#
+# `fold_signature` hashes which rows each fold holds, so two datasets of equal size
+# yield the same signature. Before `source` was part of the study name, an endpoint
+# that shared a key and a row count with one from the other registry produced an
+# identical name and silently resumed the other's trials -- and
+# `unreachable_trials` reports zero as soon as the current name is present, so
+# nothing would have said so.
+# --------------------------------------------------------------------------
+
+_SETTINGS = {
+    "feature_set": "morgan_p23",
+    "n_columns": 89852,
+    "n_folds": 3,
+    "params": {"objective": "binary", "metric": "auc", "learning_rate": 0.05},
+    "seed": 0,
+    "fold_signature": "deadbeef-0",
+}
+
+
+def test_two_sources_sharing_a_key_and_a_row_count_get_different_studies():
+    tdc = tuning.study_name("herg", source="tdc", **_SETTINGS)
+    openadmet = tuning.study_name("herg", source="openadmet", **_SETTINGS)
+    assert tdc != openadmet
+
+
+def test_the_source_defaults_so_existing_tdc_studies_keep_their_names():
+    """A default that changed the name would discard every study already on disk."""
+    assert tuning.study_name("herg", **_SETTINGS) == tuning.study_name(
+        "herg", source="tdc", **_SETTINGS
+    )
+
+
+def test_the_study_name_still_distinguishes_everything_it_did_before():
+    """Adding a field must not collapse the distinctions already paid for."""
+    base = tuning.study_name("herg", source="tdc", **_SETTINGS)
+    variations = [
+        {**_SETTINGS, "seed": 73},
+        {**_SETTINGS, "n_folds": 5},
+        {**_SETTINGS, "n_columns": 1024},
+        {**_SETTINGS, "fold_signature": "deadbeef-1"},
+        {**_SETTINGS, "feature_set": "something_else"},
+        {**_SETTINGS, "params": {**_SETTINGS["params"], "learning_rate": 0.1}},
+    ]
+    names = {tuning.study_name("herg", source="tdc", **v) for v in variations}
+    assert base not in names
+    assert len(names) == len(variations)

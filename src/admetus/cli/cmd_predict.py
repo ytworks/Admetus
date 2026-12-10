@@ -36,7 +36,7 @@ MAX_JSON_ROWS = 10_000
 
 
 @click.command("predict")
-@click.option("-i", "--input", "source", type=click.Path(path_type=Path), default=None,
+@click.option("-i", "--input", "input_file", type=click.Path(path_type=Path), default=None,
               help="Input CSV. All columns other than SMILES are passed through unchanged.")
 @click.option("--smiles", "inline", multiple=True, metavar="SMILES",
               help="Predict these structures directly instead of reading a file. Repeatable.")
@@ -68,7 +68,7 @@ MAX_JSON_ROWS = 10_000
 @click.pass_context
 def predict_command(
     ctx: click.Context,
-    source: Path | None,
+    input_file: Path | None,
     inline: tuple[str, ...],
     destination: Path | None,
     endpoints: tuple[str, ...],
@@ -105,17 +105,17 @@ def predict_command(
 
     def body() -> None:
         nonlocal _report_written
-        source = source_of(ctx)
-        directory = Path(models_dir or default_models_dir(source))
+        dataset_source = source_of(ctx)
+        directory = Path(models_dir or default_models_dir(dataset_source))
         present = set(available(directory))
         if not present:
             raise ModelError(
                 f"no model bundles in {directory}. Train one with "
-                f"'{example_train_command(source)}', or point --models-dir at a "
+                f"'{example_train_command(dataset_source)}', or point --models-dir at a "
                 "directory that has them."
             )
 
-        selected = resolve_keys(endpoints, select_all, source)
+        selected = resolve_keys(endpoints, select_all, dataset_source)
         missing = [e.key for e in selected if e.key not in present]
         if missing:
             raise ModelError(
@@ -126,9 +126,9 @@ def predict_command(
         models = [load(str(directory / e.key)) for e in selected]
 
         temporary: Path | None = None
-        input_path = source
+        input_path = input_file
         if inline:
-            if source is not None:
+            if input_file is not None:
                 raise UsageError("pass either -i/--input or --smiles, not both")
             fd, name = tempfile.mkstemp(suffix=".csv")
             temporary = Path(name)
@@ -268,7 +268,7 @@ def predict_command(
         except BaseException as exc:
             if report_path is not None and not _report_written:
                 try:
-                    write_report(report_path, _failure_payload(exc, [], source))
+                    write_report(report_path, _failure_payload(exc, [], input_file))
                 except OSError as report_exc:
                     log.error("could not write the report to %s: %s", report_path, report_exc)
             raise

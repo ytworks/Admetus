@@ -478,3 +478,73 @@ def test_an_identity_transform_bundle_is_still_usable(tmp_path):
 
     assert retired_post_processing({"transform": {"name": "identity"}}) == []
     assert retired_post_processing({"transform": None}) == []
+
+
+# --------------------------------------------------------------------------
+# Keeping the two dataset sources out of each other's models directories.
+# --------------------------------------------------------------------------
+
+
+def test_a_manifest_naming_a_source_directory_is_refused(tmp_path):
+    """`install` removes the directory it is about to replace.
+
+    The models roots sit beside each other today, so `openadmet` is not a directory
+    under the TDC root -- but a key equal to a source name is a trap waiting for the
+    first person who nests one, and the refusal costs nothing.
+    """
+    manifest = {"bundles": [{"endpoint": "openadmet", "archive": "openadmet.tar.gz"}]}
+    with pytest.raises(NetworkError, match="keeps for itself"):
+        mf.install(manifest, str(tmp_path), tmp_path / "m", tmp_path / "c")
+
+
+def test_a_tdc_manifest_cannot_name_an_openadmet_endpoint(tmp_path):
+    manifest = {"bundles": [{"endpoint": "logd", "archive": "logd.tar.gz"}]}
+    with pytest.raises(NetworkError, match="not in this install's tdc registry"):
+        mf.install(manifest, str(tmp_path), tmp_path / "m", tmp_path / "c")
+
+
+def test_an_openadmet_manifest_cannot_name_a_tdc_endpoint(tmp_path):
+    manifest = {"bundles": [{"endpoint": "dili", "archive": "dili.tar.gz"}]}
+    with pytest.raises(NetworkError, match="not in this install's openadmet registry"):
+        mf.install(
+            manifest, str(tmp_path), tmp_path / "m", tmp_path / "c", source="openadmet"
+        )
+
+
+def test_a_manifest_that_names_another_source_is_refused_not_installed(tmp_path):
+    """The manifest says what it is, and reading one as the other is a mistake.
+
+    Without this, pulling under the wrong source refuses every bundle one at a time
+    with a message about the registry, which describes a symptom rather than the
+    cause.
+    """
+    (tmp_path / "models-manifest.json").write_text(
+        json.dumps({"source": "openadmet", "bundles": []}), encoding="utf-8"
+    )
+    with pytest.raises(NetworkError, match="is a manifest for the 'openadmet' source"):
+        mf.read_manifest(str(tmp_path), tmp_path)
+
+
+def test_a_manifest_written_before_the_field_existed_reads_as_tdc(tmp_path):
+    """The 29 published bundles must keep installing without a re-release."""
+    (tmp_path / "models-manifest.json").write_text(
+        json.dumps({"bundles": []}), encoding="utf-8"
+    )
+    manifest, _ = mf.read_manifest(str(tmp_path), tmp_path)
+    assert manifest["bundles"] == []
+
+
+def test_a_bundle_records_its_source_and_is_refused_in_the_other_root(tmp_path):
+    """A bundle moved between roots is otherwise indistinguishable from a native one."""
+    from admetus.bundle.load import bundle_source, verify
+
+    models = tmp_path / "models"
+    make_bundle(models, key="dili")
+    meta = json.loads((models / "dili" / "bundle.json").read_text())
+    assert bundle_source(meta) == "tdc"
+
+    ok, _ = verify(models / "dili", check_fingerprint=False, expect_source="tdc")
+    assert ok
+    ok, problems = verify(models / "dili", check_fingerprint=False, expect_source="openadmet")
+    assert not ok
+    assert any("dataset source" in p for p in problems)
