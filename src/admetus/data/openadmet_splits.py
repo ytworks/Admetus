@@ -77,6 +77,12 @@ class ChallengeFile:
 class Challenge:
     """A published challenge split, and the endpoint it defines.
 
+    The selector and the endpoint key differ on purpose: ``--endpoint pxr`` selects,
+    and the result is recorded under ``pxr_challenge`` so it cannot be confused with
+    the registered ``pxr_*`` depositions. A report therefore carries both -- the
+    runner writes the selector into each row -- so nothing has to map one back to
+    the other.
+
     The endpoint is built here rather than looked up, because the challenge is not
     one of the registered depositions: it is a separate measurement by a separate
     assay, and giving it a registry entry would put a dataset in the registry that
@@ -148,20 +154,6 @@ CHALLENGES: dict[str, Challenge] = {
         leaderboard="https://doi.org/10.5281/zenodo.21786098",
     ),
 }
-
-
-def challenge_for_endpoint(key: str) -> str | None:
-    """The selector a report's ``endpoint`` corresponds to, if any.
-
-    The two differ on purpose -- ``--endpoint pxr`` selects, and the result is
-    recorded under ``pxr_challenge`` so it cannot be confused with the registered
-    ``pxr_*`` depositions -- which makes a report's key something a caller cannot
-    simply pass back. This maps it, and the report carries the selector too.
-    """
-    for selector, challenge in CHALLENGES.items():
-        if challenge.key == key:
-            return selector
-    return None
 
 
 def get_challenge(key: str) -> Challenge:
@@ -317,7 +309,6 @@ def load_challenge_split(key: str, directory: Path) -> OfficialSplit:
 
 __all__ = [
     "CHALLENGES",
-    "challenge_for_endpoint",
     "CHALLENGE_SEEDS",
     "Challenge",
     "ChallengeFile",

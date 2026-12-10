@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pathlib
+
 import numpy as np
 import pytest
 
@@ -255,7 +257,18 @@ def test_a_seed_count_outside_the_protocol_is_refused(runner, tmp_path):
         assert "--seeds must be between" in result.output
 
 
-def test_the_report_key_maps_back_to_a_selector():
-    """`--endpoint pxr` selects; the report records `pxr_challenge`."""
-    assert splits.challenge_for_endpoint("pxr_challenge") == "pxr"
-    assert splits.challenge_for_endpoint("logd") is None
+def test_the_report_carries_the_selector_as_well_as_the_endpoint_key():
+    """`--endpoint pxr` selects; the result is recorded under `pxr_challenge`.
+
+    The two differ so the challenge cannot be confused with the registered `pxr_*`
+    depositions, which means a report's `endpoint` is not something a caller can
+    pass back. The row carries the selector beside it rather than leaving callers
+    to map one to the other.
+    """
+    import json as _json
+
+    report = _json.loads(pathlib.Path("docs/openadmet-challenge-report.json").read_text())
+    row = report["results"][0]
+    assert row["endpoint"] == splits.CHALLENGES["pxr"].key
+    assert row["challenge"] == "pxr"
+    assert row["challenge"] in splits.CHALLENGES
