@@ -119,6 +119,7 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
         # still follows the directory --models-dir selected, so a caller asking about
         # one source is answered about that source.
         others = {}
+        other_data = {}
         for name in REGISTRY_FILES:
             if name == TDC:
                 continue
@@ -128,6 +129,11 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
                 "n_available": len(available(root)),
                 "n_registry": len(all_endpoints(name)),
             }
+            # The `data` field was reporting the TDC directory alone while `models`
+            # carried a per-source breakdown. A report that answers "where are the
+            # models" for both sources and "where is the data" for one is a report
+            # someone will read as covering both.
+            other_data[name] = _directory_status(default_data_dir(name))
 
         report = {
             "python": python_status(),
@@ -142,7 +148,7 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
                 "missing": [k for k in registry if k not in set(present)],
                 "other_sources": others,
             },
-            "data": _directory_status(default_data_dir()),
+            "data": {**_directory_status(default_data_dir()), "other_sources": other_data},
             "cache": _directory_status(cache_root()),
         }
 

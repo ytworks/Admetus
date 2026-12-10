@@ -225,6 +225,44 @@ def test_every_command_a_refusal_names_exists():
         assert words == ([] if source == TDC else [source])
 
 
+def test_the_openadmet_group_offers_exactly_what_it_claims():
+    """The allowlist is read at import, so a renamed subcommand is an import error.
+
+    Nothing tested the group's shape, which meant the allowlist could drift from the
+    commands it names without anything saying so until a user typed one.
+    """
+    from admetus.cli.cmd_openadmet import OPENADMET_MODEL_COMMANDS, openadmet_group
+    from admetus.cli.main import cli
+
+    assert set(openadmet_group.commands) == {
+        "endpoints", "data", "train", "evaluate", "predict", "models", "benchmark",
+    }
+    assert set(openadmet_group.commands["models"].commands) == set(OPENADMET_MODEL_COMMANDS)
+    # The same command objects as the top level, not copies: one implementation.
+    for name in ("predict", "train", "evaluate", "endpoints", "data"):
+        assert openadmet_group.commands[name] is cli.commands[name]
+    for name in OPENADMET_MODEL_COMMANDS:
+        assert openadmet_group.commands["models"].commands[name] is (
+            cli.commands["models"].commands[name]
+        )
+
+
+def test_doctor_reports_every_source_for_both_models_and_data():
+    """A report answering "where are the models" for both sources and "where is the
+    data" for one is a report someone will read as covering both."""
+    import json as _json
+
+    from click.testing import CliRunner
+
+    from admetus.cli.main import cli
+
+    result = CliRunner().invoke(cli, ["doctor", "--json"])
+    payload = _json.loads(result.output)
+    expected = {s for s in REGISTRY_FILES if s != TDC}
+    assert set(payload["models"]["other_sources"]) == expected
+    assert set(payload["data"]["other_sources"]) == expected
+
+
 def test_a_registry_declaring_another_schema_version_is_refused(tmp_path, monkeypatch):
     """A declaration nobody reads is worse than no declaration: it reads as a guarantee.
 
