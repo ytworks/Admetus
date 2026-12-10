@@ -1,0 +1,52 @@
+{
+  "challenge_train": {
+    "distinct_inchikeys": 4138,
+    "overlap_with_test": 0,
+    "rows": 4139
+  },
+  "chembl_depositions": {
+    "pxr_ec50": {
+      "distinct_inchikeys": 655,
+      "overlap_with_test": 0,
+      "rows": 655,
+      "share_of_test": 0.0,
+      "unparseable": 0
+    },
+    "pxr_ic50": {
+      "distinct_inchikeys": 206,
+      "overlap_with_test": 0,
+      "rows": 206,
+      "share_of_test": 0.0,
+      "unparseable": 0
+    },
+    "pxr_permissive": {
+      "distinct_inchikeys": 952,
+      "overlap_with_test": 0,
+      "rows": 952,
+      "share_of_test": 0.0,
+      "unparseable": 0
+    },
+    "pxr_tox21": {
+      "distinct_inchikeys": 3333,
+      "overlap_with_test": 0,
+      "rows": 3333,
+      "share_of_test": 0.0,
+      "unparseable": 0
+    }
+  },
+  "self_check": {
+    "meaningful": true,
+    "pairwise_overlap_between_depositions": {
+      "pxr_ec50|pxr_tox21": 45,
+      "pxr_ic50|pxr_ec50": 100,
+      "pxr_ic50|pxr_tox21": 4,
+      "pxr_permissive|pxr_ec50": 655,
+      "pxr_permissive|pxr_ic50": 206,
+      "pxr_permissive|pxr_tox21": 131
+    }
+  },
+  "test_distinct_inchikeys": 513,
+  "test_rows": 513,
+  "test_unparseable": 0,
+  "verdict": "clean"
+}
