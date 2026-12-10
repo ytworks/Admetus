@@ -239,8 +239,6 @@ assays.
 Nothing else happens to the data on the way. There is no standardization, no duplicate
 collapsing, no label transform, no output clamp, no column pruning and no probability
 calibration: the label is the published one, and LightGBM gets the whole 89,852-column vector.
-Each of those was tried here and removed -- several of them measurably harmful, one of them
-badly so. [docs/benchmark.md](docs/benchmark.md) records what each cost.
 
 ## CLI reference
 
@@ -299,12 +297,6 @@ file. `admetus predict --all` therefore adds 58 prediction columns and one error
 
 `--column-prefix` namespaces everything, which makes a collision with your own columns
 impossible.
-
-An applicability-domain flag and a conformal prediction interval used to be here. Both were
-removed: measured, the flag carried no information at 16 of the 29 endpoints -- `dili` reported
-water as in-domain -- and the interval over-covered at 8 of 9 regression endpoints by enough to
-be unusable. Neither was asked for, and a column that looks like a safeguard without being one
-is worse than no column.
 
 `<key>_ens_sd` is deliberately not called a confidence. It measures how much the fold models
 disagree, which is only one component of uncertainty and, for classification, is largely a function
@@ -475,7 +467,7 @@ compares every numeric cell.
   because it is one booster per row, while the shipped prediction is the mean of all three.
   Either way it selected the model, so it is recorded as biased and reported nowhere.
 
-The engineering measurements -- throughput, memory, what each removed stage cost -- are in
+The engineering measurements -- featurization cost, throughput and memory -- are in
 [docs/benchmark.md](docs/benchmark.md).
 
 ## Configuration
@@ -484,7 +476,7 @@ One feature space, for every endpoint: Morgan radius 6 over 2,048 bits concatena
 2- and 3-point pharmacophore signature, 89,852 columns. There is nothing to choose and no flag
 to choose it with.
 
-Two things still follow from dataset size, and neither touches the feature space: how many folds
+Two things follow from dataset size, and neither touches the feature space: how many folds
 the training portion can support, and whether a dataset is too small for its metric to be read as
 a point estimate (`low_confidence`).
 
@@ -509,25 +501,18 @@ a point estimate (`low_confidence`).
   both sides: on Caco-2 at seed 0, **26 of the 182 test rows have a feature vector identical to a
   training row**. Read the number as "how well it does on rows it was not fitted on", which is
   what the reference measures, and not as "how well it does on chemistry it has never seen".
-- **No applicability-domain flag.** There was one; measured, it carried no information at 16 of
-  the 29 endpoints, so it was removed rather than left looking like a safeguard. Nothing in the
-  output says whether a molecule resembles the training set, so a caller working outside
-  drug-like chemistry has to judge that themselves.
-- **No prediction intervals.** There were conformal ones; they over-covered at 8 of 9 regression
-  endpoints by enough to be useless. `<key>_ens_sd` is what is left, and it is a disagreement
-  measure, not an error bar.
-- **Probabilities are not calibrated.** A classification column is LightGBM's own probability.
-  Calibrating it was tried and removed: fitted on out-of-fold predictions, Platt's slope came out
-  at -37.6 on `carcinogens` and inverted the ranking.
+- **No applicability-domain flag.** Nothing in the output says whether a molecule resembles the
+  training set, so a caller working outside drug-like chemistry has to judge that themselves.
+- **No prediction intervals.** `<key>_ens_sd` is a disagreement measure, not an error bar.
+- **Probabilities are not calibrated.** A classification column is LightGBM's own probability, so
+  read it as a score to rank by rather than as the frequency of the label.
 - **The cross-validation score is biased** and is recorded as such. Only the held-out numbers are
   reported.
 - **Small datasets.** Four endpoints have fewer than 600 compounds, so their test sets are under
   120 molecules and their metrics have wide intervals. They are flagged `low_confidence`.
 - **The automatic tuner owns the search space.** Its `feature_fraction` grid starts at 0.4, which
   is high for a very sparse binary matrix, and it disables LightGBM's own rare-column filter.
-  Nothing compensates for that any more: the explicit column pruning that fact once justified was
-  removed, because the reference implementation does not prune and following it measured better.
-  [docs/benchmark.md](docs/benchmark.md) says which of those runs may be compared with which.
+  Nothing in the pipeline compensates for that: no column is pruned before LightGBM sees it.
 
 ## Development
 
@@ -561,29 +546,13 @@ python scripts/benchmark_tables.py --models-dir models --official docs/official-
 
 ## Contributing
 
-Issues and pull requests are welcome. Two house rules explain most of what a review here will ask
-for, so they are worth knowing before opening either.
+Issues and pull requests are welcome.
 
-**The reference implementation is the specification.** `models.py` and the `Carcinogens_Lagunin`
-notebook define the featurization, the split, the ensemble and the outputs. Anything beyond them
-is an addition, and an addition has to be asked for and then measured to be worth keeping. None of
-the review findings on the first branch were in the featurize-train-predict path; all of them were
-in layers added on top of it, and several of those layers are gone again.
-[docs/benchmark.md](docs/benchmark.md) records what each one cost.
-
-**A number that was not measured does not go in.** The accuracy tables are generated from the
-bundles, both READMEs carry the same numbers, and CI compares every numeric cell. No estimates, no
-placeholders, and no gap filled with a plausible figure.
-
-Then the practical rules:
-
-- Both READMEs change together, and `scripts/check_readme_pair.py` is what checks it.
-- No test may touch the network. Datasets are fetched, not vendored, and tests use fixtures.
-- A test asserting current behaviour is a contract. If a change makes one fail, decide whether the
-  behaviour or the test is wrong, and say which in the commit message.
-- `ruff` with a 120-column line length, and commit messages as `<type>: <description>`.
 - A bug report travels best with the exact command, the output of `admetus doctor --json`, and the
   platform and Python version.
+- Before opening a pull request, run the three checks CI runs: `uv run ruff check .`,
+  `uv run pytest` and `python scripts/check_readme_pair.py`.
+- Tests must not reach the network. Datasets are fetched at use time, and the tests use fixtures.
 
 ## Citation
 
@@ -602,9 +571,8 @@ trained on. Each dataset has its own citation, listed in
 
 ## References
 
-Data comes from Therapeutics Data Commons, retrieved from Harvard Dataverse. Dataset sources,
-citations and licenses are listed in [docs/data-sources.md](docs/data-sources.md); most are
-CC BY 4.0.
+Data comes from Therapeutics Data Commons, retrieved from Harvard Dataverse. Dataset sources and
+citations are listed in [docs/data-sources.md](docs/data-sources.md).
 
 - Huang et al., *Therapeutics Data Commons: Machine Learning Datasets and Tasks for Drug Discovery
   and Development*, NeurIPS 2021. [arXiv:2102.09548](https://arxiv.org/abs/2102.09548)
@@ -619,5 +587,4 @@ CC BY 4.0.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). The published model bundles are trained on the datasets listed
-in [docs/data-sources.md](docs/data-sources.md), which carry their own licenses.
+Apache-2.0. See [LICENSE](LICENSE).

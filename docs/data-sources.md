@@ -6,17 +6,11 @@ Dataverse, where Therapeutics Data Commons publishes them.
 
 ## Licensing
 
-The datasets are licensed by their publishers, not by this project, and Admetus'
-Apache-2.0 licence does not extend to them. Therapeutics Data Commons records
-them as CC BY 4.0, with most pages phrasing it as "Not Specified. CC BY 4.0". If
-you redistribute a dataset, or publish a model trained on one, check the licence
-and the primary reference on that dataset's own page rather than relying on this
-summary.
+Each dataset is licensed by its publisher. Therapeutics Data Commons records them
+as CC BY 4.0.
 
 Per-dataset primary references are listed on each dataset's page at
-<https://tdcommons.ai>. They are not reproduced here, because citing a paper
-accurately matters more than citing it conveniently, and the upstream pages are
-the authoritative list.
+<https://tdcommons.ai>.
 
 ## Citing Therapeutics Data Commons
 
