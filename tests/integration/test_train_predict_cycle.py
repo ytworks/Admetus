@@ -539,3 +539,52 @@ def test_predict_reaches_an_openadmet_bundle_only_through_its_own_group(
     ])
     assert result.exit_code != 0
     assert "unknown endpoint 'logd'" in result.output
+
+
+def test_train_replaces_a_bundle_sitting_under_another_endpoints_name(tmp_path, monkeypatch):
+    """End to end, not just the check in isolation.
+
+    The first version of this test called the name-checking function directly, which
+    would still have passed if `train` forgot to call it -- and `train` was the one
+    caller that forgot, three rounds running. This one goes through the CLI as a user
+    does: put the wrong model in place, run `train`, see the right model come back;
+    then run `train` again and see it skip.
+
+    Only the dataset read is substituted, because the registry pins a digest for the
+    real file and this fixture is not it. Everything the test is about -- the
+    skip-or-replace decision, the save, the record -- is the real code path.
+    """
+    import json as _json
+
+    from click.testing import CliRunner
+
+    from admetus.cli.main import cli
+    from admetus.data import loader as loader_module
+
+    models = tmp_path / "models"
+    model = train_endpoint(
+        synthetic_endpoint("dili"), synthetic_dataset(), folds=3, seed=0, tune=False,
+        num_threads=2, bootstrap_resamples=20,
+    )
+    bundle_save.save(model, models)
+    (models / "dili").rename(models / "ames")
+    assert _json.loads((models / "ames" / "bundle.json").read_text())["endpoint"]["key"] == "dili"
+
+    monkeypatch.setattr(loader_module, "load", lambda endpoint, directory, **kw: synthetic_dataset())
+
+    bundle_load.load.cache_clear()
+    runner = CliRunner()
+    args = [
+        "train", "--endpoint", "ames", "--no-tune", "--folds", "3", "--bootstrap", "20",
+        "--jobs", "2", "--data-dir", str(tmp_path), "--models-dir", str(models),
+    ]
+    first = runner.invoke(cli, args)
+    assert first.exit_code == 0, first.output
+    recorded = _json.loads((models / "ames" / "bundle.json").read_text())["endpoint"]["key"]
+    assert recorded == "ames", "train left another endpoint's bundle in place"
+
+    # And a correctly placed bundle is still skipped, as it always was.
+    second = runner.invoke(cli, args)
+    assert second.exit_code == 0, second.output
+    assert "skipped" in second.output
+    bundle_load.load.cache_clear()

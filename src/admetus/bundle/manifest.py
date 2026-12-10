@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
 import tarfile
@@ -375,12 +376,53 @@ def _checked_archive(value: Any, endpoint: str) -> str:
 
 
 def _contained(path: Path, root: Path, what: str) -> Path:
-    """Return ``path`` resolved, having checked it stays under ``root``."""
-    root = Path(root).resolve()
-    resolved = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
-    if resolved != root and root not in resolved.parents:
-        raise NetworkError(f"{what} would land outside {root}: {resolved}")
-    return resolved
+    """Return the path to write at, having checked it stays under ``root``.
+
+    Resolving is the containment check and must not also become the destination.
+    ``<models>/logd`` as a symbolic link to ``<models>/ppb_human`` resolves to
+    ``ppb_human``, which is inside the root and passes -- and the caller then deleted
+    and overwrote another endpoint's bundle while the link stayed behind pointing at
+    it. The check still resolves, because that is how ``..`` and an absolute path are
+    caught; what comes back is the unresolved path, so the write lands where the
+    caller asked and a link is replaced rather than followed.
+    """
+    root_resolved = Path(root).resolve()
+    given = Path(path)
+    target = given if given.is_absolute() else Path(root) / given
+    resolved = target.resolve()
+    if resolved != root_resolved and root_resolved not in resolved.parents:
+        raise NetworkError(f"{what} would land outside {root_resolved}: {resolved}")
+    # A link whose target is inside the root is still not the place to write: the
+    # name the caller gave is.
+    if resolved != target.absolute() and target.is_symlink():
+        log.warning(
+            "%s: %s is a symbolic link to %s; it will be replaced, not followed",
+            what, target, os.readlink(target),
+        )
+    return target
+
+
+def _clear(target: Path, endpoint: str) -> None:
+    """Remove what is at the bundle's path, without reaching through a symlink.
+
+    `shutil.rmtree` on a symlink to a directory raises rather than deleting, which
+    took the whole install down with an unhandled OSError; and had it followed the
+    link it would have deleted another endpoint's bundle. If `<models>/logd` is a
+    link to `<models>/ppb_human`, reinstalling `logd` must remove the link and leave
+    `ppb_human` alone.
+    """
+    if target.is_symlink():
+        log.warning(
+            "%s: %s is a symbolic link to %s; removing the link, not its target",
+            endpoint, target, os.readlink(target),
+        )
+        target.unlink()
+        return
+    if target.is_dir():
+        shutil.rmtree(target)
+        return
+    if target.exists():
+        target.unlink()
 
 
 def _unpack(archive: Path, models_dir: Path, endpoint: str) -> Path:
@@ -535,8 +577,7 @@ def install(
             })
             continue
 
-        if target.exists():
-            shutil.rmtree(target)
+        _clear(target, endpoint)
         staging.replace(target)
         out.append({
             "endpoint": endpoint,

@@ -24,6 +24,8 @@ left to leak through.
 
 from __future__ import annotations
 
+import math
+import statistics
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +48,14 @@ from admetus.train.trainer import train_endpoint
 REPORTED_METRICS = frozenset({"mae", "rmse", "spearman", "pearson", "auroc", "auprc", "mcc"})
 
 log = get_logger("train.official")
+
+
+def _finite(values: dict[str, Any]) -> dict[str, Any]:
+    """Drop non-finite numbers, which `json.dumps` would write as NaN or Infinity."""
+    return {
+        k: v for k, v in values.items()
+        if not isinstance(v, float) or math.isfinite(v)
+    }
 
 
 @dataclass(frozen=True)
@@ -147,6 +157,36 @@ class OfficialResult:
         return float(self.scores.mean()) if self.runs else float("nan")
 
     @property
+    def bootstrap_interval(self) -> tuple[float, float] | None:
+        """The primary metric's interval over the scored compounds, averaged by seed.
+
+        This is the quantity a leaderboard quoting a compound bootstrap can be read
+        against. ``sd`` cannot: it is the spread over seeds, which resamples nothing
+        and moves the fold assignment inside the training portion instead.
+        """
+        bounds = [
+            (r.primary.get("ci_low"), r.primary.get("ci_high")) for r in self.runs
+        ]
+        if not bounds or any(lo is None or hi is None for lo, hi in bounds):
+            return None
+        return (
+            statistics.fmean([float(lo) for lo, _ in bounds]),
+            statistics.fmean([float(hi) for _, hi in bounds]),
+        )
+
+    @property
+    def spread_comparable(self) -> bool:
+        """Whether the interval this result carries is the leaderboard's quantity.
+
+        The published PXR standings quote a bootstrap over the scored compounds.
+        Reporting a seed spread beside it, as this project did, puts two different
+        quantities in one column: the seed spread resamples nothing and comes out
+        several times narrower. A result without a compound bootstrap may be read,
+        but not placed beside theirs.
+        """
+        return self.bootstrap_interval is not None
+
+    @property
     def comparable(self) -> bool:
         """Whether this result can sit beside the published leaderboard.
 
@@ -158,12 +198,19 @@ class OfficialResult:
             len(self.runs) == self.n_seeds_requested
             and self.n_seeds_requested == self.protocol_seeds
             and all(r.scored_every_published_row for r in self.runs)
+            # The interval has to be theirs too, not only the rows.
+            and self.spread_comparable
         )
 
     @property
     def why_not_comparable(self) -> list[str]:
         """What stops this result from being leaderboard-comparable, if anything."""
         reasons: list[str] = []
+        if not self.spread_comparable:
+            reasons.append(
+                "the result carries no bootstrap over the scored compounds, so its "
+                "spread is over seeds and is not the quantity the leaderboard quotes"
+            )
         if self.n_seeds_requested != self.protocol_seeds:
             reasons.append(
                 f"the protocol is {self.protocol_seeds} seeds and {self.n_seeds_requested} "
@@ -192,6 +239,10 @@ class OfficialResult:
             "mean_unrounded": self.mean_unrounded if self.runs else None,
             "n_seeds": len(self.runs),
             "protocol_seeds": self.protocol_seeds,
+            "sd_is": "population sd over seeds, NOT a bootstrap over the scored compounds",
+            "bootstrap_over_scored_compounds": (
+                list(self.bootstrap_interval) if self.bootstrap_interval else None
+            ),
             "seeds": [r.to_dict() for r in self.runs],
             "failures": self.failures,
             "tuned_per_seed": self.tuned,
@@ -288,11 +339,15 @@ def run_endpoint(
                 seconds=round(time.time() - started, 1),
                 n_trials=int(trials) if trials else None,
                 n_test_published=split.n_test,
-                primary=dict(model.test_metrics.get("primary") or {}),
+                primary=_finite(model.test_metrics.get("primary") or {}),
+                # A metric that was not computed is left out, not emitted as NaN.
+                # `json.dumps` writes NaN, which no standard JSON parser accepts, so
+                # a report carrying one cannot be read by the automated caller the
+                # whole --json contract exists for.
                 metrics={
                     k: float(v) for k, v in model.test_metrics.items()
                     if k in REPORTED_METRICS and isinstance(v, (int, float))
-                    and not isinstance(v, bool)
+                    and not isinstance(v, bool) and math.isfinite(float(v))
                 },
             )
         )

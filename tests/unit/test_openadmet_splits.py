@@ -294,3 +294,51 @@ def test_the_report_carries_the_selector_as_well_as_the_endpoint_key():
     assert row["endpoint"] == splits.CHALLENGES["pxr"].key
     assert row["challenge"] == "pxr"
     assert row["challenge"] in splits.CHALLENGES
+
+
+def test_a_result_without_a_compound_bootstrap_is_not_leaderboard_comparable():
+    """The published standings quote a bootstrap over the scored compounds.
+
+    Reporting a seed spread beside it puts two different quantities in one column:
+    the seed spread resamples nothing -- it moves the fold assignment inside the
+    training portion -- and comes out several times narrower. The rows matching is
+    not enough; the interval has to be theirs too.
+    """
+    from admetus.train.official import OfficialResult, SeedRun
+
+    def run(seed, primary):
+        return SeedRun(seed=seed, score=0.5, n_test=260, n_train=4392, seconds=1.0,
+                       n_test_published=260, primary=primary)
+
+    seeds_only = OfficialResult(
+        key="pxr_challenge", metric="mae", tuned=True, n_seeds_requested=5,
+        protocol_seeds=5, runs=[run(i, {}) for i in range(1, 6)], failures=[],
+    )
+    assert seeds_only.bootstrap_interval is None
+    assert not seeds_only.spread_comparable
+    assert not seeds_only.comparable
+    assert any("spread is over seeds" in r for r in seeds_only.why_not_comparable)
+
+    with_boot = OfficialResult(
+        key="pxr_challenge", metric="mae", tuned=True, n_seeds_requested=5,
+        protocol_seeds=5, failures=[],
+        runs=[run(i, {"ci_low": 0.5, "ci_high": 0.6}) for i in range(1, 6)],
+    )
+    assert with_boot.bootstrap_interval == (0.5, 0.6)
+    assert with_boot.comparable
+
+
+def test_the_report_never_emits_nan():
+    """`json.dumps` writes NaN, which no standard parser accepts.
+
+    A report carrying one cannot be read by the automated caller the whole --json
+    contract exists for.
+    """
+    import json as _json
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    raw = (root / "docs" / "openadmet-challenge-report.json").read_text()
+    assert "NaN" not in raw and "Infinity" not in raw
+    _json.loads(
+        raw, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"non-standard {c}"))
+    )
