@@ -210,6 +210,7 @@ def train_endpoint(
                 endpoint.key, spec.feature_set, basis.n_cols, len(fold_sets), params,
                 seed=seed,
                 fold_signature=f"{splits.fold_signature(fold_sets, row_ids)}-{index}",
+                source=endpoint.source,
             )
 
         storage = tuning.study_path(models_dir, endpoint.key) if models_dir else None

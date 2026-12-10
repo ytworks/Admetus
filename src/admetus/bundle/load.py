@@ -192,8 +192,24 @@ def retired_post_processing(meta: dict[str, Any]) -> list[str]:
     return found
 
 
+def bundle_source(meta: dict) -> str:
+    """Which registry a bundle records itself as coming from.
+
+    A record written before there was a second source names none, and there was only
+    one then, so a missing field reads as the original. This keeps the 29 published
+    bundles verifying rather than requiring a re-release to add a field whose value
+    is not in doubt.
+    """
+    from admetus.data.registry import TDC
+
+    return str((meta.get("endpoint") or {}).get("source") or TDC)
+
+
 def verify(
-    directory: Path, check_fingerprint: bool = True, check_boosters: bool = True
+    directory: Path,
+    check_fingerprint: bool = True,
+    check_boosters: bool = True,
+    expect_source: str | None = None,
 ) -> tuple[bool, list[str]]:
     """Check a bundle without loading it for prediction.
 
@@ -212,6 +228,11 @@ def verify(
             Their feature counts are compared with the retained basis too, because
             an intact booster from another feature preset loads perfectly and then
             predicts on the wrong width.
+        expect_source: Refuse a bundle that records a different dataset source.
+            ``None`` skips the check. Two sources keep separate models directories,
+            so a bundle in the wrong one arrived by hand or by a mistaken manifest;
+            either way its key means a different measurement than the directory
+            implies, and serving it would answer the wrong question confidently.
 
     Returns:
         ``(ok, problems)``.
@@ -222,6 +243,13 @@ def verify(
         meta = read_metadata(directory)
     except ModelError as exc:
         return False, [str(exc)]
+
+    if expect_source is not None and bundle_source(meta) != expect_source:
+        problems.append(
+            f"this bundle was trained on the {bundle_source(meta)!r} dataset source but sits "
+            f"in the {expect_source!r} models directory. Its endpoint key means a different "
+            "measurement here. Move it back, or re-pull it from the right manifest."
+        )
 
     retired = retired_post_processing(meta)
     if retired:

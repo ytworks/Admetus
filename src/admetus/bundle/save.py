@@ -100,7 +100,14 @@ def save(model: TrainedModel, directory: Path) -> Path:
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "endpoint": {
             "key": endpoint.key,
+            # Which registry this came from. Without it the record cannot tell a TDC
+            # bundle from an OpenADMET one, and `manifest.install` compares only the
+            # key, so a bundle would install cleanly into the wrong models directory
+            # and then predict under a column name that means something else.
+            "source": endpoint.source,
             "dataset": endpoint.tdc_name,
+            "target": endpoint.target,
+            "endpoint_type": endpoint.endpoint_type,
             "label_name": endpoint.label_name,
             "task": endpoint.task,
             "metric": endpoint.metric,

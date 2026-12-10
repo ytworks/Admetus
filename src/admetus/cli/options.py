@@ -20,6 +20,7 @@ from typing import Any
 
 import click
 
+from admetus.data.registry import TDC
 from admetus.errors import EXIT_INTERNAL, EXIT_INTERRUPTED, AdmetusError
 from admetus.logging import configure
 from admetus.version import SCHEMA_VERSION, get_version
@@ -30,17 +31,34 @@ ENV_CACHE_DIR = "ADMETUS_CACHE_DIR"
 ENV_JOBS = "ADMETUS_JOBS"
 
 
-def default_models_dir() -> Path:
-    """Where bundles live unless told otherwise."""
-    override = os.environ.get(ENV_MODELS_DIR)
+def _source_env(name: str, source: str) -> str:
+    """The environment variable a non-default source reads instead of the base one."""
+    return name if source == TDC else f"ADMETUS_{source.upper()}_{name.removeprefix('ADMETUS_')}"
+
+
+def default_models_dir(source: str = TDC) -> Path:
+    """Where a source's bundles live unless told otherwise.
+
+    The roots sit beside each other rather than nesting, and that is deliberate.
+    Nesting the second source under the first would make its directory name a
+    reserved key under the models directory -- `manifest.install` removes the
+    directory it is about to replace -- and would have `doctor` count the second
+    source's bytes as the first's, since it sums `rglob("*")`.
+    """
+    override = os.environ.get(_source_env(ENV_MODELS_DIR, source))
     if override:
         return Path(override)
-    return Path(cache_root()) / "models"
+    suffix = "" if source == TDC else f"-{source}"
+    return Path(cache_root()) / f"models{suffix}"
 
 
-def default_data_dir() -> Path:
-    """Where fetched datasets live unless told otherwise."""
-    return Path(os.environ.get(ENV_DATA_DIR, "data/raw"))
+def default_data_dir(source: str = TDC) -> Path:
+    """Where a source's fetched datasets live unless told otherwise."""
+    override = os.environ.get(_source_env(ENV_DATA_DIR, source))
+    if override:
+        return Path(override)
+    suffix = "" if source == TDC else f"-{source}"
+    return Path(f"data/raw{suffix}")
 
 
 def cache_root() -> Path:
@@ -80,6 +98,17 @@ def write_report(path: Path | None, payload: dict[str, Any]) -> None:
     payload.setdefault("schema_version", SCHEMA_VERSION)
     payload.setdefault("admetus_version", get_version())
     path.write_text(json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+
+
+def source_of(ctx: click.Context) -> str:
+    """Which dataset source this invocation is for.
+
+    Set once by the command group that was entered, so one command object can be
+    registered under both groups and still resolve the right registry, models
+    directory and manifest.
+    """
+    obj = ctx.find_root().obj or {}
+    return obj.get("source", TDC)
 
 
 def setup_logging(ctx: click.Context) -> None:
@@ -132,11 +161,13 @@ all_option = click.option("--all", "select_all", is_flag=True, help="Act on ever
 json_option = click.option("--json", "as_json", is_flag=True, help="Print one JSON object and nothing else.")
 models_dir_option = click.option(
     "--models-dir", type=click.Path(path_type=Path), default=None,
-    help=f"Where model bundles live. Defaults to ${ENV_MODELS_DIR} or the cache directory.",
+    help="Where model bundles live. Defaults to the selected source's directory under "
+         "the cache; see the environment variables in the command group's help.",
 )
 data_dir_option = click.option(
     "--data-dir", type=click.Path(path_type=Path), default=None,
-    help=f"Where fetched datasets live. Defaults to ${ENV_DATA_DIR} or data/raw.",
+    help="Where fetched datasets live. Defaults to the selected source's directory; "
+         "see the environment variables in the command group's help.",
 )
 
 
@@ -163,6 +194,7 @@ __all__ = [
     "models_dir_option",
     "run_guarded",
     "setup_logging",
+    "source_of",
     "stderr_note",
     "write_report",
 ]

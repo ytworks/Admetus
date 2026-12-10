@@ -193,6 +193,7 @@ def study_name(
     params: dict[str, Any],
     seed: int = 0,
     fold_signature: str = "",
+    source: str = "tdc",
 ) -> str:
     """Name a study after the settings that decide whether its trials still apply.
 
@@ -206,11 +207,22 @@ def study_name(
     study, reported ``sampler_seed: 73`` in the bundle, and shipped parameters that
     still carried seed 0. A study is now per seed, and ``fold_signature`` pins the
     actual partition so a study is never extended against different folds.
+
+    ``source`` is here for the same reason, and it is not redundant with ``key``.
+    ``fold_signature`` hashes which rows each fold holds, so two datasets of equal
+    size yield the same signature; with a second registry in play, an endpoint that
+    shared a key and a row count with one from the other source would produce an
+    identical study name and silently resume the other's trials.
+    :func:`unreachable_trials` would not catch it, because it reports zero as soon
+    as the current name is present. The two registries' keys are asserted disjoint
+    by test, but a name that is only correct because of a test elsewhere is not
+    correct here.
     """
     import hashlib
 
     signature = "|".join(
         str(x) for x in (
+            source,
             feature_set,
             n_columns,
             n_folds,

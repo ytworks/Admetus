@@ -37,6 +37,7 @@ from typing import Any
 from admetus.bundle.load import available, read_metadata, verify
 from admetus.bundle.save import BUNDLE_FILE
 from admetus.data.download import fetch, sha256_file
+from admetus.data.registry import REGISTRY_FILES, TDC, command_for
 from admetus.errors import ModelError, NetworkError
 from admetus.logging import get_logger
 from admetus.train.tuning import STUDIES_DIR
@@ -46,6 +47,20 @@ log = get_logger("bundle.manifest")
 
 MANIFEST_FILE = "models-manifest.json"
 
+
+def manifest_file(source: str = TDC) -> str:
+    """What a source's manifest is called.
+
+    Per source, because the two are downloaded into one cache directory and a single
+    fixed name would have each overwrite the other's cached copy.
+    """
+    return MANIFEST_FILE if source == TDC else f"{source}-{MANIFEST_FILE}"
+
+
+def default_manifest_url(source: str = TDC) -> str:
+    """Where a source's release manifest lives, by convention."""
+    return f"https://github.com/ytworks/Admetus/releases/latest/download/{manifest_file(source)}"
+
 #: Fixed timestamp for every archive member, so packaging is reproducible.
 FIXED_MTIME = 0
 
@@ -53,10 +68,8 @@ FIXED_MTIME = 0
 #: database, for one -- is a by-product of training and is not published.
 PUBLISHED_SUFFIXES = (".json", ".npz", ".txt")
 
-#: Where a release's manifest lives, by convention, when no source is given.
-DEFAULT_MANIFEST_URL = (
-    f"https://github.com/ytworks/Admetus/releases/latest/download/{MANIFEST_FILE}"
-)
+#: Where the TDC release's manifest lives, by convention, when no location is given.
+DEFAULT_MANIFEST_URL = default_manifest_url(TDC)
 
 
 @dataclass(frozen=True)
@@ -173,13 +186,18 @@ def pack_bundle(directory: Path, archive: Path) -> PublishedBundle:
     )
 
 
-def build(models_dir: Path, out_dir: Path, keys: list[str] | None = None) -> dict[str, Any]:
+def build(
+    models_dir: Path, out_dir: Path, keys: list[str] | None = None, source: str = TDC
+) -> dict[str, Any]:
     """Package every bundle in ``models_dir`` and write the manifest beside them.
 
     Args:
         models_dir: Where the trained bundles live.
         out_dir: Where the archives and the manifest are written.
         keys: Endpoints to publish. ``None`` publishes everything present.
+        source: Which registry the bundles belong to. Recorded in the manifest and
+            used for its filename, so a manifest cannot be mistaken for the other
+            source's and installed into the wrong models directory.
 
     Returns:
         The manifest, as written.
@@ -211,20 +229,23 @@ def build(models_dir: Path, out_dir: Path, keys: list[str] | None = None) -> dic
         "admetus_version": get_version(),
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "n_bundles": len(bundles),
+        "source": source,
         "bundles": bundles,
     }
-    path = out_dir / MANIFEST_FILE
+    path = out_dir / manifest_file(source)
     path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     log.info("wrote %s describing %d bundle(s)", path, len(bundles))
     return manifest
 
 
-def read_manifest(source: str, directory: Path) -> tuple[dict[str, Any], str]:
+def read_manifest(location: str, directory: Path, source: str = TDC) -> tuple[dict[str, Any], str]:
     """Read a manifest from a URL or a local path.
 
     Args:
-        source: A URL ending in the manifest file, or a local path to one.
+        location: A URL ending in the manifest file, or a local path to one.
         directory: Where a downloaded manifest is cached.
+        source: Which registry's manifest this is, which names the cached file and
+            the file looked for inside a directory.
 
     Returns:
         ``(manifest, base)`` where ``base`` is the URL prefix or directory the
@@ -233,15 +254,15 @@ def read_manifest(source: str, directory: Path) -> tuple[dict[str, Any], str]:
     Raises:
         NetworkError: The manifest could not be read or is not usable JSON.
     """
-    if source.startswith(("http://", "https://")):
-        destination = Path(directory) / MANIFEST_FILE
-        result = fetch(source, destination, overwrite=True)
+    if location.startswith(("http://", "https://")):
+        destination = Path(directory) / manifest_file(source)
+        result = fetch(location, destination, overwrite=True)
         text = result.path.read_text(encoding="utf-8")
-        base = source.rsplit("/", 1)[0]
+        base = location.rsplit("/", 1)[0]
     else:
-        path = Path(source)
+        path = Path(location)
         if path.is_dir():
-            path = path / MANIFEST_FILE
+            path = path / manifest_file(source)
         if not path.is_file():
             raise NetworkError(f"no manifest at {path}")
         text = path.read_text(encoding="utf-8")
@@ -249,9 +270,18 @@ def read_manifest(source: str, directory: Path) -> tuple[dict[str, Any], str]:
     try:
         manifest = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise NetworkError(f"{source} is not a readable manifest: {exc}") from exc
+        raise NetworkError(f"{location} is not a readable manifest: {exc}") from exc
     if not isinstance(manifest, dict) or "bundles" not in manifest:
-        raise NetworkError(f"{source} does not look like a model manifest")
+        raise NetworkError(f"{location} does not look like a model manifest")
+    # A manifest written before this field existed is a TDC one; there was no other
+    # source then. A manifest that names a different source is refused rather than
+    # installed, because its keys mean something else.
+    declared = manifest.get("source", TDC)
+    if declared != source:
+        raise NetworkError(
+            f"{location} is a manifest for the {declared!r} source, not {source!r}. "
+            f"Install it with '{command_for(declared)} models pull' instead."
+        )
     return manifest, base
 
 
@@ -261,11 +291,14 @@ def read_manifest(source: str, directory: Path) -> tuple[dict[str, Any], str]:
 ENDPOINT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 #: Directories the project keeps for itself under the models directory, which an
-#: endpoint key must therefore not be.
-RESERVED_NAMES = frozenset({STUDIES_DIR})
+#: endpoint key must therefore not be. The source names are here as well: a models
+#: root is per source today, but a key equal to a source name is a trap waiting for
+#: the first person who nests one root inside another, and `install` removes the
+#: directory it is about to replace.
+RESERVED_NAMES = frozenset({STUDIES_DIR}) | frozenset(REGISTRY_FILES)
 
 
-def _checked_endpoint(value: Any) -> str:
+def _checked_endpoint(value: Any, source: str = TDC) -> str:
     """Return a manifest endpoint key, or refuse it.
 
     The key becomes a directory name under the models directory, so a key like
@@ -290,10 +323,13 @@ def _checked_endpoint(value: Any) -> str:
         )
     from admetus.data.registry import load_registry
 
-    if value not in load_registry():
+    # Against one registry, never the union of both. Allowing either would let a
+    # manifest install a TDC bundle into the OpenADMET models directory, where its
+    # key means a different measurement.
+    if value not in load_registry(source):
         raise NetworkError(
-            f"the manifest names an endpoint {value!r} that is not in this install's registry, "
-            "so there is nowhere for it to be used from."
+            f"the manifest names an endpoint {value!r} that is not in this install's "
+            f"{source} registry, so there is nowhere for it to be used from."
         )
     return value
 
@@ -364,6 +400,7 @@ def install(
     cache_dir: Path,
     keys: list[str] | None = None,
     overwrite: bool = False,
+    source: str = TDC,
 ) -> list[dict[str, Any]]:
     """Download and install the bundles a manifest describes.
 
@@ -374,6 +411,7 @@ def install(
         cache_dir: Where archives are downloaded to.
         keys: Endpoints to install. ``None`` installs everything in the manifest.
         overwrite: Reinstall an endpoint that already has a bundle.
+        source: Which registry the keys must belong to.
 
     Returns:
         One record per endpoint, saying what happened and why.
@@ -383,7 +421,7 @@ def install(
     # files under the download directory.
     bundles = []
     for entry in manifest["bundles"]:
-        endpoint = _checked_endpoint(entry.get("endpoint"))
+        endpoint = _checked_endpoint(entry.get("endpoint"), source)
         bundles.append({**entry, "endpoint": endpoint,
                         "archive": _checked_archive(entry.get("archive"), endpoint)})
 
@@ -415,13 +453,13 @@ def install(
                 out.append({"endpoint": endpoint, "installed": False, "reason": "already present"})
                 continue
 
-        source = f"{base}/{entry['archive']}"
+        remote = f"{base}/{entry['archive']}"
         archive = Path(
             _contained(Path(entry["archive"]), cache_dir, f"the download for {endpoint}")
         )
         try:
-            if source.startswith(("http://", "https://")):
-                fetch(source, archive, overwrite=True, expected_sha256=entry["archive_sha256"])
+            if remote.startswith(("http://", "https://")):
+                fetch(remote, archive, overwrite=True, expected_sha256=entry["archive_sha256"])
             else:
                 local = Path(base) / entry["archive"]
                 digest = sha256_file(local) if local.is_file() else None
@@ -439,7 +477,7 @@ def install(
         # displaces a bundle that does. Every booster is loaded, not just counted: a
         # truncated fold file passed a count and failed at the first prediction,
         # after the working bundle was gone.
-        ok, problems = verify(staging, check_fingerprint=True)
+        ok, problems = verify(staging, check_fingerprint=True, expect_source=source)
         if ok and (read_metadata(staging).get("endpoint") or {}).get("key") != endpoint:
             ok = False
             problems = [
@@ -479,6 +517,9 @@ def install(
 __all__ = [
     "DEFAULT_MANIFEST_URL",
     "MANIFEST_FILE",
+    "RESERVED_NAMES",
+    "default_manifest_url",
+    "manifest_file",
     "PublishedBundle",
     "PublishedFile",
     "build",
