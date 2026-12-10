@@ -223,3 +223,37 @@ own indexing is the faster of the two, so `apply_basis` uses it and the featuriz
 stays simple: there is no shared intermediate basis, and each endpoint's matrix is
 sliced from the raw one on demand.
 
+
+## Training at the OpenADMET scale
+
+The TDC datasets top out at 13,445 rows (`herg_karim`), and nothing here had been
+trained above that. The OpenADMET `data-catalogs` depositions go higher: `logd` is
+26,425 labelled rows, roughly twice the largest TDC endpoint, and the 46 registered
+endpoints hold 152,978 rows between them. The cost of the jump had not been measured,
+so it was, before the training budget for the release was chosen.
+
+`admetus openadmet train --endpoint logd --time-budget 60 --jobs 8`, on the machine
+named at the top of this file:
+
+| | |
+|---|---|
+| Labelled rows | 26,425 |
+| Training rows after the 20% holdout | 21,140 |
+| Columns | 89,852 |
+| Wall clock | **476 s** |
+| CPU time | 1,125 s user, 76 s system |
+| Peak resident set | **1.48 GB** |
+| Held-out MAE | 0.4993 [0.4853, 0.5138], n = 5,285 |
+
+Two things follow. The memory is unremarkable -- 1.5 GB for a 21,140 by 89,852 sparse
+matrix and three boosters -- so nothing here needs a different representation at this
+size. And the wall clock is dominated by the tuner, not by featurization: three folds
+at a 60-second budget is 180 seconds of the 476, and the rest is the fit at each
+trial's chosen rounds. Raising the budget to the 240 seconds per fold the published
+TDC bundles were trained at therefore adds roughly 540 seconds to this endpoint, not
+a multiple of the whole run.
+
+The held-out MAE is **not** comparable with the TDC `lipophilicity` figure in the
+READMEs, although both are a logD in log units. They are different compound sets
+measured by different laboratories and scored on different test sets; the number is
+here as the cost measurement's by-product, not as a comparison.
