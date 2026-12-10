@@ -537,38 +537,52 @@ should be read rather than its point estimate.
 ### The PXR challenge, against its published leaderboard
 
 One of these endpoints has a public leaderboard a third party can score against. The
-PXR blind challenge published a fixed split, unblinded its 513 test compounds when it
-closed, and ranked 100 entries by MAE with Spearman rho beside it.
+PXR blind challenge published a fixed split and ranked 100 entries by MAE with
+Spearman rho beside it.
 
 ```bash
 admetus openadmet benchmark fetch --endpoint pxr
 admetus openadmet benchmark run --endpoint pxr --seeds 5 --time-budget 60 --report pxr.json
 ```
 
-Aggregated the way the leaderboard aggregates — each seed rounded to three decimals,
-then the mean, with the population standard deviation:
+**What is scored matters, and this project got it wrong at first.** The challenge
+unblinded its test set in two parts: Analog Set 1's 253 compounds at the end of phase
+1, and Analog Set 2's 260 when it closed. The organisers evaluate the final standings
+*strictly on Analog Set 2*. Analog Set 1 was in entrants' hands for the whole final
+phase, so it belongs on the training side. Scoring all 513 — as the first version of
+this table did — folds 253 rows the entrants could train on into the number and does
+not measure what the leaderboard ranks. The run below trains on 4,392 compounds
+and scores 260.
 
 | | MAE (lower is better) | Spearman rho |
 |---|---|---|
-| **Admetus** | **0.5770 +/- 0.0055** | **0.6366 +/- 0.0039** |
+| **Admetus** | **0.5660 +/- 0.0112** | **0.6410 +/- 0.0236** |
 | Leaderboard rank 1, `matcha-croissant` | 0.4061 +/- 0.0280 | 0.8269 +/- 0.0280 |
 | Leaderboard rank 2, `AIDD-LiLab` | 0.4092 +/- 0.0281 | 0.8245 +/- 0.0283 |
 | Leaderboard rank 10, `Rasayan-ai` | 0.4192 +/- 0.0302 | 0.8080 +/- 0.0297 |
 
-**Admetus is well behind, and that is the result.** 0.5770 against 0.4061 is not a
+**The two `+/-` columns are not the same quantity.** The leaderboard's is a bootstrap
+over the scored compounds; the Admetus row's is the population standard deviation over
+five seeds, which moves the fold assignment inside the training portion and is
+therefore much narrower than a compound bootstrap would be. The comparable figure is
+the bootstrap over the same 260 compounds, 2,000 resamples, averaged across the
+five seeds: **MAE [0.5050, 0.6297]**. Read that against the leaderboard's interval,
+not the seed spread.
+
+**Admetus is well behind, and that is the result.** 0.5660 against 0.4061 is not a
 near miss, and the Spearman gap says the ranking is worse too, not just the
 calibration. A Morgan fingerprint concatenated with a 2D pharmacophore signature, fed
 to LightGBM, is not competitive on this challenge.
 
 The leaderboard rows are cited, not measured here: they are OpenADMET's published
-standings, whose tier 1 holds 28 of the 100 entries. The Admetus row is measured, and
-all 513 published test rows were scored, so it is a score over the same compounds.
+standings, whose tier 1 holds 28 of the 100 entries.
 
-Nothing is hiding the gap and nothing is inflating it. The tuning budget was 60
-seconds per fold rather than the 240 the shipped bundles get, which would move the
-number but not by 0.17 of an MAE. And the 513 test compounds appear in **none** of the
-four ChEMBL PXR depositions registered here — zero overlap by standardized InChIKey —
-so there is no leakage flattering it either.
+Nothing is hiding the gap and nothing is inflating it. Every one of the 260
+published rows was scored. The tuning budget was 60 seconds per fold rather than the
+240 the shipped bundles get, which would move the number but not by 0.17 of an MAE.
+And those 260 compounds appear in **none** of the four ChEMBL PXR depositions
+registered here — zero overlap by standardized InChIKey — so there is no leakage
+flattering it either.
 
 Every other endpoint is reported on the random held-out set above. Inventing a split
 and printing the score beside a leaderboard would have it read as comparable when it

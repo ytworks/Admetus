@@ -261,42 +261,50 @@ here as the cost measurement's by-product, not as a comparison.
 ## The PXR challenge, against its published leaderboard
 
 The OpenADMET PXR blind challenge is the one endpoint here with a public leaderboard
-a third party can score against: it published a fixed split, unblinded the test
-labels when it closed, and ranked 100 entries by MAE with Spearman rho beside it.
+a third party can score against.
 
-`admetus openadmet benchmark run --endpoint pxr --seeds 5 --time-budget 60` trains on
-the 4,139-row published training split and scores the 513-compound test set once per
-seed. Aggregated the way the leaderboard aggregates -- each seed rounded to three
-decimals, then the mean, with the population standard deviation:
+**The scored set is Analog Set 2 alone.** The challenge unblinded 253 compounds at the
+end of phase 1 and 260 when it closed, and the organisers evaluate the final standings
+strictly on the second. The first was in entrants' hands throughout the final phase,
+so it belongs on the training side. An earlier version of this file scored all 513,
+which folded 253 trainable rows into the number and did not measure what the
+leaderboard ranks.
+
+`admetus openadmet benchmark run --endpoint pxr --seeds 5 --time-budget 60`, training
+on 4,392 compounds and scoring 260:
 
 | | MAE (lower is better) | Spearman rho |
 |---|---|---|
-| **Admetus** | **0.5770 +/- 0.0055** | **0.6366 +/- 0.0039** |
+| **Admetus**, seed spread | **0.5660 +/- 0.0112** | **0.6410 +/- 0.0236** |
+| **Admetus**, compound bootstrap | **[0.5050, 0.6297]** | - |
 | Leaderboard rank 1, `matcha-croissant` | 0.4061 +/- 0.0280 | 0.8269 +/- 0.0280 |
 | Leaderboard rank 2, `AIDD-LiLab` | 0.4092 +/- 0.0281 | 0.8245 +/- 0.0283 |
 | Leaderboard rank 10, `Rasayan-ai` | 0.4192 +/- 0.0302 | 0.8080 +/- 0.0297 |
 
+The leaderboard's `+/-` is a bootstrap over the scored compounds, so the row to read
+against it is the bootstrap one: 2,000 resamples over the same 260 compounds,
+averaged across the five seeds. The seed spread is a different quantity -- it moves
+the fold assignment inside the training portion -- and is narrower for that reason,
+which is why both are given rather than one standing in for the other.
+
 The leaderboard rows are **cited, not measured here**: they come from OpenADMET's
 published standings, [DOI 10.5281/zenodo.21786098](https://doi.org/10.5281/zenodo.21786098),
-whose tier 1 holds 28 of the 100 entries. The Admetus row is measured, and the
-report it is generated from is kept at
+whose tier 1 holds 28 of the 100 entries. The Admetus rows are measured, and the
+report they are generated from is kept at
 [docs/openadmet-challenge-report.json](openadmet-challenge-report.json).
 
-**Admetus is well behind.** 0.5770 against 0.4061 is not a near miss, and the
-Spearman gap -- 0.6366 against 0.8269 -- says the ranking is substantially worse too,
-not just the calibration. A Morgan fingerprint concatenated with a 2D pharmacophore
-signature, fed to LightGBM, is not competitive on this challenge. That is the number;
-there is nothing to round off it.
+**Admetus is well behind.** 0.5660 against 0.4061 is not a near miss, and the
+Spearman gap -- 0.6410 against 0.8269 -- says the ranking is substantially worse
+too, not just the calibration. A Morgan fingerprint concatenated with a 2D
+pharmacophore signature, fed to LightGBM, is not competitive on this challenge. That
+is the number; there is nothing to round off it.
 
-Four things that are true about the comparison and do not rescue it:
+Three things that are true about the comparison and do not rescue it:
 
-- All 513 published test rows were scored, so this is a score over the same compounds
-  the leaderboard scored, not a subset.
+- All 260 compounds of the scored set were scored, so this is a score over the
+  same compounds the leaderboard scored.
 - The tuning budget was 60 seconds per fold, not the 240 the shipped bundles get. More
   budget would move it; it would not move it 0.17 of an MAE.
-- The spread is over seeds, and the seed moves the fold assignment inside the training
-  portion rather than resampling the split, so the standard deviation here is narrower
-  than a leaderboard entry's for the same reason the TDC table notes.
-- The 513 test compounds appear in none of the ChEMBL PXR depositions this project
+- Those 260 compounds appear in none of the ChEMBL PXR depositions this project
   registers -- measured by standardized InChIKey, zero overlap in all four -- so there
   is no leakage making this look better than it is either.

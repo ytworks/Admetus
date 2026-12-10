@@ -27,19 +27,24 @@ def split_dir(tmp_path, monkeypatch):
     tiny = splits.Challenge(
         key=challenge.key,
         train=splits.ChallengeFile(challenge.train.name, challenge.train.sha256, 3),
-        test=(
-            splits.ChallengeFile(challenge.test[0].name, challenge.test[0].sha256, 1),
-            splits.ChallengeFile(challenge.test[1].name, challenge.test[1].sha256, 1),
+        train_extra=(
+            splits.ChallengeFile(
+                challenge.train_extra[0].name, challenge.train_extra[0].sha256, 1
+            ),
+        ),
+        scored=(
+            splits.ChallengeFile(challenge.scored[0].name, challenge.scored[0].sha256, 1),
         ),
         unit=challenge.unit,
         target=challenge.target,
         description=challenge.description,
         leaderboard=challenge.leaderboard,
+        leaderboard_spread=challenge.leaderboard_spread,
     )
     monkeypatch.setitem(splits.CHALLENGES, "pxr", tiny)
     (tmp_path / tiny.train.name).write_text(TRAIN, encoding="utf-8")
-    (tmp_path / tiny.test[0].name).write_text(PHASE_1, encoding="utf-8")
-    (tmp_path / tiny.test[1].name).write_text(PHASE_2, encoding="utf-8")
+    (tmp_path / tiny.train_extra[0].name).write_text(PHASE_1, encoding="utf-8")
+    (tmp_path / tiny.scored[0].name).write_text(PHASE_2, encoding="utf-8")
     return tmp_path
 
 
@@ -54,18 +59,31 @@ def test_the_refusal_names_the_command_that_does_apply():
         splits.get_challenge("caco2_papp_ab")
 
 
-def test_the_split_puts_the_published_test_rows_in_the_holdout(split_dir):
+def test_only_the_set_the_final_standings_use_is_scored(split_dir):
+    """Analog Set 1 was released to entrants before the final phase.
+
+    Scoring it would score rows the leaderboard's entrants had the labels for, and
+    the organisers state the final standings are evaluated strictly on Analog Set 2.
+    """
     split = splits.load_challenge_split("pxr", split_dir)
-    assert split.n_train_val == 3
-    assert split.n_test == 2
-    assert split.holdout.tolist() == [False, False, False, True, True]
-    assert np.array_equal(split.dataset.y[split.holdout], np.array([5.5, 6.5]))
+    assert split.n_train_val == 4      # 3 train + 1 released at the end of phase 1
+    assert split.n_test == 1           # Analog Set 2 alone
+    assert split.holdout.tolist() == [False, False, False, False, True]
+    assert np.array_equal(split.dataset.y[split.holdout], np.array([6.5]))
 
 
-def test_both_unblinded_halves_are_scored(split_dir):
-    """253 at the end of phase 1 and 260 when the challenge closed; the leaderboard is over both."""
+def test_the_released_half_joins_the_training_side(split_dir):
+    """Entrants had it, so a comparable run has it too."""
     split = splits.load_challenge_split("pxr", split_dir)
-    assert split.dataset.ids[-2:] == ["T-1", "T-2"]
+    assert split.dataset.ids == ["E-1", "E-2", "E-3", "T-1", "T-2"]
+    assert split.dataset.ids[-1] == "T-2"
+
+
+def test_the_published_split_matches_the_organisers_counts():
+    """4,139 + 253 trainable, 260 scored."""
+    c = splits.CHALLENGES["pxr"]
+    assert c.n_train_published == 4392
+    assert c.n_test == 260
 
 
 def test_the_identifiers_and_order_survive(split_dir):
@@ -88,8 +106,8 @@ def test_a_missing_file_names_the_command_that_fetches_it(tmp_path):
 def test_a_file_without_the_label_column_is_refused(split_dir):
     """The blinded test file has the same compounds and no labels."""
     challenge = splits.CHALLENGES["pxr"]
-    (split_dir / challenge.test[0].name).write_text(
-        "Molecule Name,SMILES\nT-1,c1ccccc1\n", encoding="utf-8"
+    (split_dir / challenge.scored[0].name).write_text(
+        "Molecule Name,SMILES\nT-2,CCCO\n", encoding="utf-8"
     )
     with pytest.raises(InputDataError, match="pEC50"):
         splits.load_challenge_split("pxr", split_dir)
@@ -104,7 +122,7 @@ def test_a_row_with_no_label_is_refused_rather_than_dropped(split_dir):
     compounds would be reported as comparable with a leaderboard over 513.
     """
     challenge = splits.CHALLENGES["pxr"]
-    (split_dir / challenge.test[1].name).write_text(
+    (split_dir / challenge.scored[0].name).write_text(
         "Molecule Name,SMILES,pEC50\nT-2,CCCO,\n", encoding="utf-8"
     )
     with pytest.raises(InputDataError, match="is not a number"):
@@ -120,8 +138,8 @@ def test_the_published_count_is_the_denominator_not_what_survived_reading(split_
 def test_a_row_count_that_disagrees_with_the_pin_is_refused(split_dir):
     """The digest matched, so the bytes are right and the recorded count is wrong."""
     challenge = splits.CHALLENGES["pxr"]
-    (split_dir / challenge.test[0].name).write_text(
-        "Molecule Name,SMILES,pEC50\nT-1,c1ccccc1,5.5\nT-9,CCO,5.0\n", encoding="utf-8"
+    (split_dir / challenge.scored[0].name).write_text(
+        "Molecule Name,SMILES,pEC50\nT-2,CCCO,6.5\nT-9,CCO,5.0\n", encoding="utf-8"
     )
     with pytest.raises(InputDataError, match="the pinned split records"):
         splits.load_challenge_split("pxr", split_dir)

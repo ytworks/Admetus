@@ -64,6 +64,9 @@ class SeedRun:
     #: another cannot be answered from the primary alone -- the PXR challenge ranks
     #: on MAE and shows Spearman beside it.
     metrics: dict[str, float] = field(default_factory=dict)
+    #: The primary metric with its bootstrap interval over the scored compounds,
+    #: when one was asked for. Empty otherwise.
+    primary: dict[str, Any] = field(default_factory=dict)
 
     @property
     def scored_every_published_row(self) -> bool:
@@ -85,6 +88,7 @@ class SeedRun:
             "seconds": self.seconds,
             "n_trials": self.n_trials,
             "metrics": self.metrics,
+            "primary": self.primary,
         }
 
 
@@ -217,6 +221,7 @@ def run_endpoint(
     num_threads: int = 0,
     work_dir: Path | None = None,
     protocol_seeds: int | None = None,
+    bootstrap_resamples: int = 0,
 ) -> OfficialResult:
     """Run the protocol for one endpoint.
 
@@ -233,6 +238,11 @@ def run_endpoint(
         tune: Tune hyperparameters within each seed's run.
         time_budget: Wall-clock cap for tuning one seed, in seconds.
         num_threads: LightGBM threads.
+        bootstrap_resamples: Resample the scored compounds this many times per seed,
+            giving each seed's score an interval over the compounds. The spread over
+            seeds is a different quantity -- it moves the fold assignment inside the
+            training portion -- and a leaderboard quoting a compound bootstrap cannot
+            be answered with it.
         protocol_seeds: How many seeds the protocol calls for, which decides whether
             the result may be called leaderboard-comparable. Defaults to the number
             requested, so a caller that does not have a protocol to answer to is not
@@ -259,7 +269,7 @@ def run_endpoint(
                 tune=tune,
                 time_budget=time_budget,
                 num_threads=num_threads,
-                bootstrap_resamples=0,
+                bootstrap_resamples=bootstrap_resamples,
                 models_dir=seed_dir,
                 holdout=split.holdout,
             )
@@ -278,6 +288,7 @@ def run_endpoint(
                 seconds=round(time.time() - started, 1),
                 n_trials=int(trials) if trials else None,
                 n_test_published=split.n_test,
+                primary=dict(model.test_metrics.get("primary") or {}),
                 metrics={
                     k: float(v) for k, v in model.test_metrics.items()
                     if k in REPORTED_METRICS and isinstance(v, (int, float))

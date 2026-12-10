@@ -91,19 +91,30 @@ class Challenge:
 
     key: str
     train: ChallengeFile
-    test: tuple[ChallengeFile, ...]
+    #: Files that were released to entrants before the final phase and so belong on
+    #: the training side, not the scored side.
+    train_extra: tuple[ChallengeFile, ...]
+    #: The set the published final standings are computed over. Only this is scored.
+    scored: tuple[ChallengeFile, ...]
     unit: str
     target: str
     description: str
     leaderboard: str
+    #: How the published leaderboard's +/- was obtained, so a table putting the two
+    #: side by side can say that they are not the same quantity.
+    leaderboard_spread: str
 
     @property
     def n_test(self) -> int:
-        return sum(f.n_rows for f in self.test)
+        return sum(f.n_rows for f in self.scored)
+
+    @property
+    def n_train_published(self) -> int:
+        return self.train.n_rows + sum(f.n_rows for f in self.train_extra)
 
     @property
     def files(self) -> tuple[ChallengeFile, ...]:
-        return (self.train, *self.test)
+        return (self.train, *self.train_extra, *self.scored)
 
     def endpoint(self) -> Endpoint:
         """The endpoint this challenge scores, as the protocol needs it."""
@@ -133,15 +144,22 @@ CHALLENGES: dict[str, Challenge] = {
             "fdc2252bb5763ab5742e78cb1ba692bebe131a972cf83aa1bd45e43d8c5bc223",
             4139,
         ),
-        test=(
-            # The test set was unblinded in two parts: 253 compounds at the end of
-            # phase 1, and 260 more when the challenge closed. The leaderboard's
-            # final standings are over both, so both are scored.
+        # Analog Set 1: released to entrants at the end of phase 1, so they could
+        # train on it through the final phase. Scoring it would be scoring rows the
+        # leaderboard's entrants had the labels for.
+        train_extra=(
             ChallengeFile(
                 "pxr-challenge_TEST_PHASE_1_UNBLINDED.csv",
                 "5428632361f598376fece2ebb3a8f247b71777b708bceb4254e36a2cb3430c75",
                 253,
             ),
+        ),
+        # Analog Set 2. The organisers state the final activity standings are
+        # "evaluated strictly on the hidden Analog Set 2", so this alone is the
+        # comparable test set. Scoring all 513 -- as this project did at first --
+        # mixes 253 rows the entrants could train on into the number, and is not
+        # the quantity the leaderboard ranks.
+        scored=(
             ChallengeFile(
                 "pxr-challenge_TEST_PHASE_2_UNBLINDED.csv",
                 "f875351862965f85bbf9aad38b3910a9506c40f293f4d7b90fd2562d55bd63ff",
@@ -152,6 +170,7 @@ CHALLENGES: dict[str, Challenge] = {
         target="PXR",
         description="Pregnane X receptor induction, the OpenADMET PXR blind challenge.",
         leaderboard="https://doi.org/10.5281/zenodo.21786098",
+        leaderboard_spread="bootstrap over the scored compounds",
     ),
 }
 
@@ -263,10 +282,16 @@ def load_challenge_split(key: str, directory: Path) -> OfficialSplit:
     directory = Path(directory)
 
     train_ids, train_smiles, train_y = _read(directory / challenge.train.name, challenge.train)
+    for published in challenge.train_extra:
+        ids, smiles, labels = _read(directory / published.name, published)
+        train_ids += ids
+        train_smiles += smiles
+        train_y += labels
+
     test_ids: list[str] = []
     test_smiles: list[str] = []
     test_y: list[float] = []
-    for published in challenge.test:
+    for published in challenge.scored:
         ids, smiles, labels = _read(directory / published.name, published)
         test_ids += ids
         test_smiles += smiles
@@ -277,8 +302,8 @@ def load_challenge_split(key: str, directory: Path) -> OfficialSplit:
 
     provenance: dict[str, Any] = {
         "source": f"OpenADMET challenge split, {PXR_REPO} at {PXR_REVISION}",
-        "train_file": challenge.train.name,
-        "test_files": [f.name for f in challenge.test],
+        "train_files": [challenge.train.name] + [f.name for f in challenge.train_extra],
+        "scored_files": [f.name for f in challenge.scored],
         "n_train": len(train_smiles),
         "n_test": len(test_smiles),
         "n_test_published": challenge.n_test,

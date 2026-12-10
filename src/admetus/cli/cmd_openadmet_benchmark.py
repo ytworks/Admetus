@@ -112,6 +112,9 @@ def fetch_command(
 @click.option("--jobs", type=int, default=0, help="LightGBM threads. 0 lets it choose.")
 @click.option("--work-dir", type=click.Path(path_type=Path), default=None,
               help="Where each seed's tuning study is kept, so a long run resumes.")
+@click.option("--bootstrap", type=int, default=2000, show_default=True,
+              help="Resamples of the scored compounds, for an interval comparable with a "
+                   "leaderboard that quotes one.")
 @click.option("--report", type=click.Path(path_type=Path), default=None, help="Write a JSON report here.")
 @json_option
 @click.pass_context
@@ -126,6 +129,7 @@ def run_command(
     time_budget: int | None,
     jobs: int,
     work_dir: Path | None,
+    bootstrap: int,
     report: Path | None,
     as_json: bool,
 ) -> None:
@@ -171,6 +175,7 @@ def run_command(
                     # both five today, so comparability would be right by coincidence
                     # and wrong the moment either moved.
                     protocol_seeds=len(CHALLENGE_SEEDS),
+                    bootstrap_resamples=bootstrap,
                     work_dir=Path(work_dir) / key if work_dir else None,
                 )
             except AdmetusError as exc:
@@ -180,6 +185,9 @@ def run_command(
             row = result.to_dict()
             row["challenge"] = key
             row["leaderboard"] = challenge.leaderboard
+            row["leaderboard_spread"] = challenge.leaderboard_spread
+            row["scored_files"] = [f.name for f in challenge.scored]
+            row["n_train_published"] = challenge.n_train_published
             row["n_test_published"] = challenge.n_test
             rows.append(row)
             if not as_json:
@@ -196,6 +204,7 @@ def run_command(
             "seeds_requested": len(chosen_seeds),
             "complete_protocol": not failed and bool(rows)
             and all(r["n_seeds"] == len(CHALLENGE_SEEDS) for r in rows),
+            "bootstrap_resamples": bootstrap,
             "tuned_per_seed": tune,
             "time_budget_seconds_per_fold": budget if tune else None,
             "tuning_runs_per_endpoint": folds * len(chosen_seeds) if tune else 0,

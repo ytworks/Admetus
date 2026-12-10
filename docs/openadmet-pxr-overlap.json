@@ -1,8 +1,8 @@
 {
   "challenge_train": {
-    "distinct_inchikeys": 4138,
+    "distinct_inchikeys": 4391,
     "overlap_with_test": 0,
-    "rows": 4139
+    "rows": 4392
   },
   "chembl_depositions": {
     "pxr_ec50": {
@@ -45,8 +45,8 @@
       "pxr_permissive|pxr_tox21": 131
     }
   },
-  "test_distinct_inchikeys": 513,
-  "test_rows": 513,
+  "test_distinct_inchikeys": 260,
+  "test_rows": 260,
   "test_unparseable": 0,
   "verdict": "clean"
 }

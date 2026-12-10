@@ -1,5 +1,6 @@
 {
   "admetus_version": "0.1.0.dev0",
+  "bootstrap_resamples": 2000,
   "complete_protocol": true,
   "failed": [],
   "n_comparable": 1,
@@ -14,103 +15,138 @@
       "endpoint": "pxr_challenge",
       "failures": [],
       "leaderboard": "https://doi.org/10.5281/zenodo.21786098",
-      "mean": 0.577,
-      "mean_unrounded": 0.5770965771117077,
+      "leaderboard_spread": "bootstrap over the scored compounds",
+      "mean": 0.566,
+      "mean_unrounded": 0.5660507481111209,
       "metric": "mae",
       "n_seeds": 5,
       "n_seeds_requested": 5,
-      "n_test_published": 513,
+      "n_test_published": 260,
+      "n_train_published": 4392,
       "not_comparable_because": [],
       "protocol": "published train_val/test split, one run per seed, mean and sd over seeds",
       "protocol_seeds": 5,
-      "sd": 0.006,
+      "scored_files": [
+        "pxr-challenge_TEST_PHASE_2_UNBLINDED.csv"
+      ],
+      "sd": 0.011,
       "seeds": [
         {
           "metrics": {
-            "mae": 0.5817575409472833,
-            "n_test": 513.0,
-            "pearson": 0.6350995070468946,
-            "rmse": 0.7839406594793654,
-            "spearman": 0.6399197510643553
+            "mae": 0.5530672591758202,
+            "pearson": 0.625340215195181,
+            "rmse": 0.7510094588312932,
+            "spearman": 0.6478531905238283
           },
-          "n_test": 513,
-          "n_test_published": 513,
-          "n_train": 4139,
-          "n_trials": 75,
-          "score": 0.5817575409472833,
-          "seconds": 192.6,
+          "n_test": 260,
+          "n_test_published": 260,
+          "n_train": 4392,
+          "n_trials": 62,
+          "primary": {
+            "ci_high": 0.6189247966137214,
+            "ci_level": 0.95,
+            "ci_low": 0.492027029767847,
+            "n": 260,
+            "value": 0.5530672591758202
+          },
+          "score": 0.5530672591758202,
+          "seconds": 197.8,
           "seed": 1
         },
         {
           "metrics": {
-            "mae": 0.5832929114338078,
-            "n_test": 513.0,
-            "pearson": 0.6297201686682787,
-            "rmse": 0.7865789965954909,
-            "spearman": 0.6368849608398166
+            "mae": 0.5599775905220302,
+            "pearson": 0.6363453391578912,
+            "rmse": 0.7499407692409762,
+            "spearman": 0.6794553105785784
           },
-          "n_test": 513,
-          "n_test_published": 513,
-          "n_train": 4139,
-          "n_trials": 72,
-          "score": 0.5832929114338078,
-          "seconds": 193.6,
+          "n_test": 260,
+          "n_test_published": 260,
+          "n_train": 4392,
+          "n_trials": 59,
+          "primary": {
+            "ci_high": 0.6220065347471342,
+            "ci_level": 0.95,
+            "ci_low": 0.4994433790260673,
+            "n": 260,
+            "value": 0.5599775905220302
+          },
+          "score": 0.5599775905220302,
+          "seconds": 195.3,
           "seed": 2
         },
         {
           "metrics": {
-            "mae": 0.5782280247894179,
-            "n_test": 513.0,
-            "pearson": 0.6298507080785111,
-            "rmse": 0.7869697497789352,
-            "spearman": 0.6292280097756727
+            "mae": 0.5863950713803774,
+            "pearson": 0.5845416411900253,
+            "rmse": 0.7784145854538366,
+            "spearman": 0.6134479787041673
           },
-          "n_test": 513,
-          "n_test_published": 513,
-          "n_train": 4139,
-          "n_trials": 73,
-          "score": 0.5782280247894179,
-          "seconds": 193.8,
+          "n_test": 260,
+          "n_test_published": 260,
+          "n_train": 4392,
+          "n_trials": 66,
+          "primary": {
+            "ci_high": 0.648156650595325,
+            "ci_level": 0.95,
+            "ci_low": 0.5269836162970516,
+            "n": 260,
+            "value": 0.5863950713803774
+          },
+          "score": 0.5863950713803774,
+          "seconds": 194.5,
           "seed": 3
         },
         {
           "metrics": {
-            "mae": 0.5738969153840086,
-            "n_test": 513.0,
-            "pearson": 0.638985456744442,
-            "rmse": 0.7801451997606655,
-            "spearman": 0.6375065406315776
+            "mae": 0.5688096806314794,
+            "pearson": 0.5886220551314498,
+            "rmse": 0.7754134016947322,
+            "spearman": 0.6188629880300733
           },
-          "n_test": 513,
-          "n_test_published": 513,
-          "n_train": 4139,
-          "n_trials": 78,
-          "score": 0.5738969153840086,
-          "seconds": 193.2,
+          "n_test": 260,
+          "n_test_published": 260,
+          "n_train": 4392,
+          "n_trials": 61,
+          "primary": {
+            "ci_high": 0.63331525917962,
+            "ci_level": 0.95,
+            "ci_low": 0.5061173126118452,
+            "n": 260,
+            "value": 0.5688096806314794
+          },
+          "score": 0.5688096806314794,
+          "seconds": 195.2,
           "seed": 4
         },
         {
           "metrics": {
-            "mae": 0.5683074930040211,
-            "n_test": 513.0,
-            "pearson": 0.647113535946096,
-            "rmse": 0.7757893871086625,
-            "spearman": 0.6385298406963063
+            "mae": 0.5620041388458971,
+            "pearson": 0.6057061790104937,
+            "rmse": 0.7633320129860556,
+            "spearman": 0.6463732973560182
           },
-          "n_test": 513,
-          "n_test_published": 513,
-          "n_train": 4139,
-          "n_trials": 64,
-          "score": 0.5683074930040211,
-          "seconds": 194.2,
+          "n_test": 260,
+          "n_test_published": 260,
+          "n_train": 4392,
+          "n_trials": 68,
+          "primary": {
+            "ci_high": 0.6262227894597233,
+            "ci_level": 0.95,
+            "ci_low": 0.5006242306282243,
+            "n": 260,
+            "value": 0.5620041388458971
+          },
+          "score": 0.5620041388458971,
+          "seconds": 196.7,
           "seed": 5
         }
       ],
       "tuned_per_seed": true
     }
   ],
-  "schema_version": 1,
-  "seconds": 967.4,
+  "schema_version": 2,
+  "seconds": 979.5,
   "seeds": [
     1,
     2,

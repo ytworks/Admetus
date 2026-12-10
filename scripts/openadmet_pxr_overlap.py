@@ -7,15 +7,18 @@ compounds.
 
 Two trainings are possible and they do not mean the same thing:
 
-1. Train on the challenge's own ``_TRAIN`` split, score its 513 test compounds.
-   Same footing as the leaderboard entrants. This is the only number that may be
-   put beside theirs.
-2. Train on a ChEMBL PXR deposition, score the same 513. That measures the ChEMBL
-   curation, not the challenge protocol -- and both come from public sources, so
-   the test compounds may well be in the training data.
+1. Train on what the entrants had -- the published training split plus Analog Set 1,
+   which was released to them at the end of phase 1 -- and score Analog Set 2, which
+   the organisers state the final standings are evaluated strictly on. This is the
+   only number that may be put beside theirs.
+2. Train on a ChEMBL PXR deposition, score the same compounds. That measures the
+   ChEMBL curation, not the challenge protocol -- and both come from public sources,
+   so the scored compounds may well be in the training data.
 
 This script measures the overlap for (2), by standardized InChIKey, before any such
-number is quoted. If the overlap cannot be measured, the number is not published.
+number is quoted. It also reports the challenge's own training side against the
+scored set, which is the control: that overlap must be zero by construction. If
+the overlap cannot be measured, the number is not published.
 The project has been here once already: grouping scaffolds by input string rather
 than standardized structure put 9 of 129 held-out hERG molecules into a training
 scaffold and cost two retrains.
@@ -39,14 +42,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-#: The unblinded halves of the challenge test set: 253 compounds released at the end
-#: of phase 1, and 260 added when the challenge closed. ``TEST_BLINDED.csv`` carries
-#: the same compounds without labels and is not what a score is computed from.
-TEST_FILES = (
+#: The set the published final standings are computed over: Analog Set 2, the 260
+#: compounds unblinded when the challenge closed. Analog Set 1's 253 were released
+#: at the end of phase 1, so entrants could train on them -- they belong on the
+#: training side and are checked as such, not as part of the scored set.
+SCORED_FILES = ("pxr-challenge_TEST_PHASE_2_UNBLINDED.csv",)
+TRAIN_FILES = (
+    "pxr-challenge_TRAIN.csv",
     "pxr-challenge_TEST_PHASE_1_UNBLINDED.csv",
-    "pxr-challenge_TEST_PHASE_2_UNBLINDED.csv",
 )
-TRAIN_FILE = "pxr-challenge_TRAIN.csv"
 
 SMILES_COLUMN = "SMILES"
 LABEL_COLUMN = "pEC50"
@@ -111,13 +115,18 @@ def main() -> int:
     from admetus.data.registry import OPENADMET, get_endpoint
 
     test_smiles: list[str] = []
-    for name in TEST_FILES:
+    for name in SCORED_FILES:
         path = args.test_dir / name
         if not path.is_file():
             raise SystemExit(f"missing {path}. Fetch the challenge split first.")
         test_smiles += read_column(path, SMILES_COLUMN)
 
-    train_smiles = read_column(args.test_dir / TRAIN_FILE, SMILES_COLUMN)
+    train_smiles: list[str] = []
+    for name in TRAIN_FILES:
+        path = args.test_dir / name
+        if not path.is_file():
+            raise SystemExit(f"missing {path}. Fetch the challenge split first.")
+        train_smiles += read_column(path, SMILES_COLUMN)
 
     test_keys, test_failed = inchikeys(test_smiles)
     challenge_train_keys, challenge_failed = inchikeys(train_smiles)
@@ -142,7 +151,7 @@ def main() -> int:
 
     # The challenge's own split is the control: whatever it shows is the standard the
     # leaderboard entrants were held to, and the ChEMBL figures are read against it.
-    print(f"\n{'deposition':<18} {'rows':>7} {'keys':>7} {'overlap':>8}  share of the 513",
+    print(f"\n{'deposition':<18} {'rows':>7} {'keys':>7} {'overlap':>8}  share of scored",
           file=sys.stderr)
     print(f"{'challenge train':<18} {len(train_smiles):>7} {len(challenge_train_keys):>7} "
           f"{len(challenge_train_keys & test_keys):>8}  "
