@@ -19,3 +19,6 @@ htmlcov/
 *.sqlite-journal
 *.sqlite-wal
 .DS_Store
+
+# Blobless clone used by scripts/openadmet_inventory.py
+.openadmet-cache/
