@@ -96,7 +96,14 @@ def train_command(
         for endpoint in selected:
             target = models / endpoint.key
             if not force and target.is_dir():
-                ok, _ = verify(target, check_fingerprint=False, expect_source=source)
+                # `expect_key` is part of the test, not an extra: without it a
+                # directory holding another endpoint's bundle counted as "already
+                # trained", so the one command that would replace it skipped it and
+                # the mix-up survived a retrain.
+                ok, _ = verify(
+                    target, check_fingerprint=False, expect_source=source,
+                    expect_key=endpoint.key,
+                )
                 if ok:
                     skipped.append(endpoint.key)
                     log.info("%s: a valid bundle exists; use --force to retrain", endpoint.key)

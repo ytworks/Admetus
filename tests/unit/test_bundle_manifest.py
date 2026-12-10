@@ -641,3 +641,30 @@ def test_pull_replaces_a_misplaced_bundle_rather_than_calling_it_present(tmp_pat
     results = mf.install(manifest, str(out), wrong, tmp_path / "cache", keys=["dili"])
     assert results[0]["installed"] is True
     assert json.loads((wrong / "dili" / "bundle.json").read_text())["endpoint"]["key"] == "dili"
+
+
+def test_every_path_that_reads_a_bundle_checks_the_directory_name(tmp_path):
+    """Four commands reach a bundle by building `<models-dir>/<key>`.
+
+    They were fixed one at a time -- predict, evaluate, pull -- and `train` was
+    missed each round: it treated a directory holding another endpoint's bundle as
+    "already trained" and skipped it, so the one command that would have replaced
+    the mix-up preserved it. This asserts the check at the shared choke point rather
+    than per command, so a fifth caller cannot be added without it.
+    """
+    from admetus.bundle.load import verify
+
+    models = tmp_path / "models"
+    make_bundle(models, key="dili")
+    (models / "dili").rename(models / "ames")
+
+    # Right name: fine. Wrong name: refused. Both of the callers' spellings.
+    ok, _ = verify(models / "ames", check_fingerprint=False, expect_key="dili")
+    assert not ok
+    ok, problems = verify(models / "ames", check_fingerprint=False, expect_key="ames")
+    assert not ok
+    assert any("is for 'dili'" in p for p in problems)
+
+    (models / "ames").rename(models / "dili")
+    ok, _ = verify(models / "dili", check_fingerprint=False, expect_key="dili")
+    assert ok, "a correctly placed bundle must still verify"
