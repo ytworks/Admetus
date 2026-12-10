@@ -310,3 +310,42 @@ def test_a_registry_whose_declared_source_disagrees_is_refused(tmp_path, monkeyp
             reg.load_registry(OPENADMET)
     finally:
         reg.load_registry.cache_clear()
+
+
+def test_help_that_points_somewhere_points_at_something_real():
+    """Both of these pointers went stale once, and nothing noticed.
+
+    `--models-dir` said "see the environment variables in the command group's help"
+    while the root help listed none of them, and `--from` kept describing the
+    "latest release" after the default was pinned to a tag. A pointer is a promise
+    about another piece of text, so it has to be checked against that text.
+    """
+    from click.testing import CliRunner
+
+    from admetus.cli.main import cli
+    from admetus.cli.options import ENV_DATA_DIR, ENV_MODELS_DIR
+
+    runner = CliRunner()
+    root = runner.invoke(cli, ["--help"]).output
+    for name in (ENV_MODELS_DIR, ENV_DATA_DIR, "ADMETUS_CACHE_DIR", "ADMETUS_JOBS"):
+        assert name in root, f"{name} is not in the help --models-dir sends people to"
+    for source in REGISTRY_FILES:
+        if source == TDC:
+            continue
+        assert f"ADMETUS_{source.upper()}_MODELS_DIR" in root
+
+    # The flag help may only name a command that exists and actually carries them.
+    flag_help = runner.invoke(cli, ["predict", "--help"]).output
+    assert "admetus --help" in flag_help
+
+    # And no help text may describe a convention the code no longer follows.
+    pull_help = runner.invoke(cli, ["models", "pull", "--help"]).output
+    assert "latest release" not in pull_help
+
+
+def test_the_default_manifest_url_matches_what_the_help_promises():
+    """The help says "the release this version was built against"; check it is a tag."""
+    from admetus.bundle.manifest import RELEASE_TAGS, default_manifest_url
+
+    for source, tag in RELEASE_TAGS.items():
+        assert f"/releases/download/{tag}/" in default_manifest_url(source)

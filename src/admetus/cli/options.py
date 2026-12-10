@@ -162,12 +162,12 @@ json_option = click.option("--json", "as_json", is_flag=True, help="Print one JS
 models_dir_option = click.option(
     "--models-dir", type=click.Path(path_type=Path), default=None,
     help="Where model bundles live. Defaults to the selected source's directory under "
-         "the cache; see the environment variables in the command group's help.",
+         "the cache; 'admetus --help' lists the environment variables that move it.",
 )
 data_dir_option = click.option(
     "--data-dir", type=click.Path(path_type=Path), default=None,
     help="Where fetched datasets live. Defaults to the selected source's directory; "
-         "see the environment variables in the command group's help.",
+         "'admetus --help' lists the environment variables that move it.",
 )
 
 

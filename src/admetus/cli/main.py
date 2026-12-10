@@ -44,6 +44,12 @@ def cli(ctx: click.Context, log_level: str, log_format: str, quiet: bool) -> Non
     These commands serve the Therapeutics Data Commons models. 'admetus openadmet'
     serves a second set, trained the same way on the OpenADMET data-catalogs
     depositions, with its own registry and its own models directory.
+
+    Every path flag has an environment variable, because a sandboxed caller sets
+    environment rather than rewriting a command line: ADMETUS_MODELS_DIR,
+    ADMETUS_DATA_DIR, ADMETUS_CACHE_DIR and ADMETUS_JOBS. The second source reads
+    ADMETUS_OPENADMET_MODELS_DIR and ADMETUS_OPENADMET_DATA_DIR instead of the first
+    two; 'admetus openadmet --help' says so there as well.
     """
     ctx.ensure_object(dict)
 

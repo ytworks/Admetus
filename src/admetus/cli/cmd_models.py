@@ -177,8 +177,8 @@ def package_command(
 @models_dir_option
 @click.option(
     "--from", "source", default=None, metavar="URL_OR_PATH",
-    help="Manifest to install from. Defaults to the latest release's manifest for "
-         "sources that have one; required for sources that do not.",
+    help="Manifest to install from. Defaults to the release this version of admetus "
+         "was built against, for sources that have one; required for sources that do not.",
 )
 @click.option("--overwrite", is_flag=True, help="Reinstall endpoints that already have a bundle.")
 @json_option
@@ -194,10 +194,11 @@ def pull_command(
     loader applies -- so a bundle built against a different feature space fails here
     rather than at prediction time.
 
-    Sources differ in what they have to pull. The Therapeutics Data Commons models
-    are published as a release and are the default. A source with no release yet
-    has no default and asks for --from, which also installs a manifest built locally
-    by 'models package'.
+    Sources differ in what they have to pull. Each one that has a release defaults to
+    that release's tag -- not to the repository's "latest", which belongs to whichever
+    release was published most recently and is not a property of a source. A source
+    with no release yet has no default and asks for --from, which also installs a
+    manifest built locally by 'models package'.
     """
     setup_logging(ctx)
 
