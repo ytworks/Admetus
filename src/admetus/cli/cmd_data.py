@@ -15,6 +15,7 @@ from admetus.cli.options import (
     json_option,
     run_guarded,
     setup_logging,
+    source_of,
 )
 from admetus.data import loader
 from admetus.data.download import clear_partials, fetch_dataset, human_bytes, verify_dataset
@@ -62,8 +63,9 @@ def fetch_command(
     setup_logging(ctx)
 
     def body() -> None:
-        selected = resolve_keys(endpoints, select_all)
-        directory = Path(data_dir or default_data_dir()).resolve()
+        source = source_of(ctx)
+        selected = resolve_keys(endpoints, select_all, source)
+        directory = Path(data_dir or default_data_dir(source)).resolve()
         clear_partials(directory)
 
         results = []
@@ -140,8 +142,9 @@ def info_command(
     setup_logging(ctx)
 
     def body() -> None:
-        selected = resolve_keys(endpoints, select_all)
-        directory = Path(data_dir or default_data_dir())
+        source = source_of(ctx)
+        selected = resolve_keys(endpoints, select_all, source)
+        directory = Path(data_dir or default_data_dir(source))
         entries = []
         for endpoint in selected:
             dataset = loader.load(endpoint, directory)

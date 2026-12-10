@@ -14,6 +14,7 @@ from admetus.cli.options import (
     models_dir_option,
     run_guarded,
     setup_logging,
+    source_of,
 )
 from admetus.data.registry import all_endpoints
 from admetus.predict.runner import Options, column_names
@@ -55,10 +56,11 @@ def endpoints_command(ctx: click.Context, as_json: bool, models_dir: Path | None
     setup_logging(ctx)
 
     def body() -> None:
-        directory = models_dir or default_models_dir()
+        source = source_of(ctx)
+        directory = models_dir or default_models_dir(source)
         present = set(available(directory))
         entries = []
-        for endpoint in all_endpoints():
+        for endpoint in all_endpoints(source):
             payload = endpoint.to_json()
             payload["model_available"] = endpoint.key in present
             payload["output_columns"] = _output_columns(endpoint)

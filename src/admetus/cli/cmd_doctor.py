@@ -25,7 +25,7 @@ from admetus.cli.options import (
     run_guarded,
     setup_logging,
 )
-from admetus.data.registry import all_endpoints
+from admetus.data.registry import REGISTRY_FILES, TDC, all_endpoints, example_train_command
 from admetus.errors import EXIT_INTERNAL, EXIT_NO_MODEL, EXIT_OK
 
 
@@ -112,6 +112,22 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
         present = available(directory)
         registry = [e.key for e in all_endpoints()]
 
+        # One doctor, not one per source: the chemistry, LightGBM and core checks are
+        # properties of the install, and running them twice would invite a healthy
+        # machine to report exit 3 from the copy whose models are simply not trained
+        # yet. The other sources are reported as a breakdown instead. The exit code
+        # still follows the directory --models-dir selected, so a caller asking about
+        # one source is answered about that source.
+        others = {
+            name: {
+                **_directory_status(default_models_dir(name)),
+                "n_available": len(available(default_models_dir(name))),
+                "n_registry": len(all_endpoints(name)),
+            }
+            for name in REGISTRY_FILES
+            if name != TDC
+        }
+
         report = {
             "python": python_status(),
             "lightgbm": lightgbm,
@@ -123,6 +139,7 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
                 "n_registry": len(registry),
                 "available": present,
                 "missing": [k for k in registry if k not in set(present)],
+                "other_sources": others,
             },
             "data": _directory_status(default_data_dir()),
             "cache": _directory_status(cache_root()),
@@ -173,7 +190,12 @@ def doctor_command(ctx: click.Context, as_json: bool, models_dir: Path | None) -
                 f"models     {len(present)} of {len(registry)} available in {directory}"
             )
             if not present:
-                click.echo("           train one with: admetus train --endpoint dili")
+                click.echo(f"           train one with: {example_train_command()}")
+            for name, status in others.items():
+                click.echo(
+                    f"models     {status['n_available']} of {status['n_registry']} "
+                    f"available in {status['path']}  [{name}]"
+                )
         if code != EXIT_OK:
             raise SystemExit(code)
 

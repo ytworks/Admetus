@@ -19,9 +19,10 @@ from admetus.cli.options import (
     models_dir_option,
     run_guarded,
     setup_logging,
+    source_of,
     write_report,
 )
-from admetus.data.registry import resolve_keys
+from admetus.data.registry import example_train_command, resolve_keys
 from admetus.errors import EXIT_PARTIAL_FAILURE, AdmetusError, ModelError, UsageError
 from admetus.logging import get_logger
 from admetus.predict import runner
@@ -104,16 +105,17 @@ def predict_command(
 
     def body() -> None:
         nonlocal _report_written
-        directory = Path(models_dir or default_models_dir())
+        source = source_of(ctx)
+        directory = Path(models_dir or default_models_dir(source))
         present = set(available(directory))
         if not present:
             raise ModelError(
                 f"no model bundles in {directory}. Train one with "
-                "'admetus train --endpoint dili', or point --models-dir at a directory "
-                "that has them."
+                f"'{example_train_command(source)}', or point --models-dir at a "
+                "directory that has them."
             )
 
-        selected = resolve_keys(endpoints, select_all)
+        selected = resolve_keys(endpoints, select_all, source)
         missing = [e.key for e in selected if e.key not in present]
         if missing:
             raise ModelError(

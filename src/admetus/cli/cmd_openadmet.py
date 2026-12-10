@@ -1,0 +1,85 @@
+"""The ``admetus openadmet`` command group: the same pipeline, a different source.
+
+There is no second implementation of anything here. A click command object can
+belong to two groups, so the group below registers the *same* objects the top-level
+commands use, and sets ``ctx.obj["source"]`` once on the way in. Each command body
+reads that with :func:`admetus.cli.options.source_of` and resolves its registry, its
+models directory and its manifest from it.
+
+That keeps one code path per command, which is the point: a second copy of
+``predict`` would be a second place for the CSV passthrough contract to drift.
+
+Two commands are deliberately absent.
+
+``doctor`` is not duplicated. It checks the install -- RDKit, LightGBM, the feature
+space, the cores -- none of which is per source. Two of them would run the chemistry
+check twice and invite a healthy machine to report exit 3 from one of them. The
+single ``admetus doctor`` reports both models directories instead.
+
+``models pull`` is not offered yet. Its default URL points at a release, and there
+is no OpenADMET release; pulling would fetch the TDC manifest, which
+``read_manifest`` then refuses for naming the wrong source -- a confusing network
+failure in place of a plain "not yet". It goes in when there is something to pull.
+
+``benchmark`` is not this group's: the TDC one is gated on ``in_official_group`` and
+reads the TDC split archive by ``tdc_name``, neither of which exists here.
+"""
+
+from __future__ import annotations
+
+import click
+
+from admetus.cli.cmd_data import data_group
+from admetus.cli.cmd_endpoints import endpoints_command
+from admetus.cli.cmd_models import models_group
+from admetus.cli.cmd_predict import predict_command
+from admetus.cli.cmd_train import evaluate_command, train_command
+from admetus.data.registry import OPENADMET
+
+#: Subcommands of ``models`` that work for this source. ``pull`` is left out until a
+#: release exists for it to pull.
+OPENADMET_MODEL_COMMANDS = ("list", "show", "package")
+
+
+def _models_group() -> click.Group:
+    """``models`` with only the subcommands that mean something for this source."""
+    group = click.Group(
+        "models",
+        help="Inspect and package the OpenADMET model bundles.",
+        short_help="Inspect and package bundles.",
+    )
+    for name in OPENADMET_MODEL_COMMANDS:
+        group.add_command(models_group.commands[name])
+    return group
+
+
+@click.group("openadmet")
+@click.pass_context
+def openadmet_group(ctx: click.Context) -> None:
+    """Predict ADMET properties from the OpenADMET data-catalogs models.
+
+    A separate registry, a separate models directory and separate manifests, so these
+    models and the Therapeutics Data Commons ones are never mixed. The endpoint keys
+    of the two sources are disjoint, and a bundle records which source it came from.
+
+    Paths follow the same rule as the top-level commands, with their own variables:
+    $ADMETUS_OPENADMET_MODELS_DIR for the bundles, which otherwise live beside the
+    others under the cache directory, and $ADMETUS_OPENADMET_DATA_DIR for the fetched
+    datasets, which default to data/raw-openadmet.
+
+    Reading the datasets needs the training extra, since they are parquet:
+    pip install 'admetus[train]'.
+    """
+    ctx.ensure_object(dict)
+    ctx.obj["source"] = OPENADMET
+
+
+openadmet_group.add_command(endpoints_command)
+openadmet_group.add_command(data_group)
+openadmet_group.add_command(train_command)
+openadmet_group.add_command(evaluate_command)
+openadmet_group.add_command(predict_command)
+openadmet_group.add_command(_models_group())
+
+
+__all__ = ["openadmet_group"]

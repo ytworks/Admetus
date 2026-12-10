@@ -14,6 +14,7 @@ from admetus.cli.cmd_data import data_group
 from admetus.cli.cmd_doctor import doctor_command
 from admetus.cli.cmd_endpoints import endpoints_command
 from admetus.cli.cmd_models import models_group
+from admetus.cli.cmd_openadmet import openadmet_group
 from admetus.cli.cmd_predict import predict_command
 from admetus.cli.cmd_train import evaluate_command, train_command
 from admetus.version import get_version
@@ -39,6 +40,10 @@ def cli(ctx: click.Context, log_level: str, log_format: str, quiet: bool) -> Non
 
     Start with 'admetus doctor' to check the install, then 'admetus endpoints' to
     see what can be predicted.
+
+    These commands serve the Therapeutics Data Commons models. 'admetus openadmet'
+    serves a second set, trained the same way on the OpenADMET data-catalogs
+    depositions, with its own registry and its own models directory.
     """
     ctx.ensure_object(dict)
 
@@ -51,6 +56,7 @@ cli.add_command(evaluate_command)
 cli.add_command(benchmark_group)
 cli.add_command(predict_command)
 cli.add_command(models_group)
+cli.add_command(openadmet_group)
 
 
 def main() -> None:

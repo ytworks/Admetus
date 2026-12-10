@@ -20,9 +20,10 @@ from admetus.cli.options import (
     models_dir_option,
     run_guarded,
     setup_logging,
+    source_of,
 )
 from admetus.data import loader, splits
-from admetus.data.registry import resolve_keys
+from admetus.data.registry import command_for, resolve_keys
 from admetus.errors import EXIT_NO_MODEL, AdmetusError
 from admetus.logging import get_logger
 from admetus.train import tuning
@@ -83,9 +84,10 @@ def train_command(
     setup_logging(ctx)
 
     def body() -> None:
-        selected = resolve_keys(endpoints, select_all)
-        data = Path(data_dir or default_data_dir())
-        models = Path(models_dir or default_models_dir())
+        source = source_of(ctx)
+        selected = resolve_keys(endpoints, select_all, source)
+        data = Path(data_dir or default_data_dir(source))
+        models = Path(models_dir or default_models_dir(source))
         started = time.time()
 
         results = []
@@ -94,7 +96,7 @@ def train_command(
         for endpoint in selected:
             target = models / endpoint.key
             if not force and target.is_dir():
-                ok, _ = verify(target, check_fingerprint=False)
+                ok, _ = verify(target, check_fingerprint=False, expect_source=source)
                 if ok:
                     skipped.append(endpoint.key)
                     log.info("%s: a valid bundle exists; use --force to retrain", endpoint.key)
@@ -201,8 +203,9 @@ def evaluate_command(
     setup_logging(ctx)
 
     def body() -> None:
-        directory = Path(models_dir or default_models_dir())
-        selected = resolve_keys(endpoints, select_all)
+        source = source_of(ctx)
+        directory = Path(models_dir or default_models_dir(source))
+        selected = resolve_keys(endpoints, select_all, source)
         # A directory can exist without holding a bundle: an interrupted training
         # run leaves its tuning study behind. Presence of the record is the test,
         # which is the same one `models list` applies.
@@ -255,7 +258,9 @@ def evaluate_command(
                 "missing": missing,
                 "results": rows,
                 "remediation": (
-                    None if rows else f"admetus train --endpoint {missing[0]}" if missing else None
+                    None if rows
+                    else f"{command_for(source)} train --endpoint {missing[0]}" if missing
+                    else None
                 ),
             })
             if not rows:
@@ -264,7 +269,7 @@ def evaluate_command(
         if not rows:
             click.echo(f"no trained models in {directory}")
             if missing:
-                click.echo(f"train them with: admetus train --endpoint {missing[0]}")
+                click.echo(f"train them with: {command_for(source)} train --endpoint {missing[0]}")
             raise SystemExit(EXIT_NO_MODEL)
         click.echo(f"{'endpoint':<22} {'metric':<9} {'held-out (95% CI)':<26} {'n':>5}  notes")
         for row in rows:

@@ -371,6 +371,19 @@ def command_for(source: str) -> str:
     return "admetus" if source == TDC else f"admetus {source}"
 
 
+def example_train_command(source: str = TDC) -> str:
+    """A command that would actually train something, for an error message to name.
+
+    The example key is taken from the source's own registry rather than written in:
+    "admetus train --endpoint dili" is useless advice under a source whose registry
+    has no `dili`, and a remediation that names a command which cannot work is worse
+    than saying nothing.
+    """
+    endpoints = all_endpoints(source)
+    key = endpoints[0].key if endpoints else "KEY"
+    return f"{command_for(source)} train --endpoint {key}"
+
+
 def get_endpoint(key: str, source: str = TDC) -> Endpoint:
     """Look up one endpoint.
 
@@ -426,6 +439,7 @@ __all__ = [
     "Endpoint",
     "all_endpoints",
     "command_for",
+    "example_train_command",
     "get_endpoint",
     "load_registry",
     "official_endpoints",

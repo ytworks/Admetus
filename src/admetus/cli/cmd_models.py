@@ -17,7 +17,9 @@ from admetus.cli.options import (
     models_dir_option,
     run_guarded,
     setup_logging,
+    source_of,
 )
+from admetus.data.registry import example_train_command, resolve_keys
 from admetus.errors import EXIT_NO_MODEL, UsageError
 
 
@@ -39,7 +41,7 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
     setup_logging(ctx)
 
     def body() -> None:
-        directory = Path(models_dir or default_models_dir())
+        directory = Path(models_dir or default_models_dir(source_of(ctx)))
         keys = available(directory)
         entries = []
         problems = 0
@@ -58,7 +60,7 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
                 "spec_sha256": meta["featurizer"]["spec_sha256"],
             }
             if do_verify:
-                ok, found = verify(path)
+                ok, found = verify(path, expect_source=source_of(ctx))
                 entry["verified"] = ok
                 entry["problems"] = found
                 problems += 0 if ok else 1
@@ -75,7 +77,7 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
         else:
             if not entries:
                 click.echo(f"no model bundles in {directory}")
-                click.echo("train one with: admetus train --endpoint dili")
+                click.echo(f"train one with: {example_train_command(source_of(ctx))}")
                 raise SystemExit(EXIT_NO_MODEL)
             click.echo(f"{'endpoint':<22} {'metric':<9} {'score':<24} {'features':>9} {'set':<12} created")
             for entry in entries:
@@ -112,10 +114,9 @@ def show_command(
     setup_logging(ctx)
 
     def body() -> None:
-        from admetus.data.registry import resolve_keys
-
-        directory = Path(models_dir or default_models_dir())
-        selected = resolve_keys(endpoints, select_all)
+        source = source_of(ctx)
+        directory = Path(models_dir or default_models_dir(source))
+        selected = resolve_keys(endpoints, select_all, source)
         records = {e.key: read_metadata(directory / e.key) for e in selected}
         if as_json:
             emit({"ok": True, "models_dir": str(directory), "models": records})
@@ -151,17 +152,21 @@ def package_command(
     setup_logging(ctx)
 
     def body() -> None:
-        from admetus.bundle.manifest import MANIFEST_FILE, build
+        from admetus.bundle.manifest import build, manifest_file
 
-        directory = Path(models_dir or default_models_dir())
-        manifest = build(directory, Path(out), keys=list(endpoints) or None)
+        source = source_of(ctx)
+        directory = Path(models_dir or default_models_dir(source))
+        manifest = build(directory, Path(out), keys=list(endpoints) or None, source=source)
         if as_json:
             emit({"ok": True, "out": str(out), "manifest": manifest})
         else:
             total = sum(b["archive_bytes"] for b in manifest["bundles"])
             for entry in manifest["bundles"]:
                 click.echo(f"{entry['endpoint']:<22} {entry['archive_bytes']:>10,} bytes  {entry['archive']}")
-            click.echo(f"\n{manifest['n_bundles']} archive(s), {total:,} bytes, and {MANIFEST_FILE} in {out}")
+            click.echo(
+                f"\n{manifest['n_bundles']} archive(s), {total:,} bytes, "
+                f"and {manifest_file(source)} in {out}"
+            )
 
     run_guarded(body, as_json=as_json)
 
@@ -194,19 +199,23 @@ def pull_command(
     setup_logging(ctx)
 
     def body() -> None:
-        from admetus.bundle.manifest import DEFAULT_MANIFEST_URL, install, read_manifest
+        from admetus.bundle.manifest import default_manifest_url, install, read_manifest
 
         if not endpoints and not select_all:
             raise UsageError("no endpoint selected; pass --endpoint KEY (repeatable) or --all")
-        directory = Path(models_dir or default_models_dir())
-        cache = cache_root() / "downloads"
+        dataset_source = source_of(ctx)
+        directory = Path(models_dir or default_models_dir(dataset_source))
+        # Per source: the two manifests share this directory and a single fixed
+        # cache name would have each overwrite the other's download.
+        cache = cache_root() / "downloads" / dataset_source
         cache.mkdir(parents=True, exist_ok=True)
-        where = source or DEFAULT_MANIFEST_URL
-        manifest, base = read_manifest(where, cache)
+        where = source or default_manifest_url(dataset_source)
+        manifest, base = read_manifest(where, cache, source=dataset_source)
         results = install(
             manifest, base, directory, cache,
             keys=None if select_all else list(endpoints),
             overwrite=overwrite,
+            source=dataset_source,
         )
         failed = [r for r in results if r.get("ok") is False]
         payload = {
