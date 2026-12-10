@@ -168,6 +168,31 @@ def test_each_source_has_its_own_manifest_filename():
     assert len(names) == len(REGISTRY_FILES)
 
 
+def test_every_release_url_is_pinned_to_a_tag_not_to_latest():
+    """`latest` belongs to the repository, not to a source.
+
+    With two release tracks, whichever is published most recently takes `latest`.
+    Publishing the OpenADMET bundles moved it off the TDC release and made
+    `admetus models pull` 404 until the flag was put back by hand. A tag cannot
+    drift that way.
+    """
+    from admetus.bundle.manifest import RELEASE_TAGS, default_manifest_url
+
+    for source, tag in RELEASE_TAGS.items():
+        url = default_manifest_url(source)
+        assert url is not None
+        assert f"/releases/download/{tag}/" in url
+        assert "/releases/latest/" not in url
+
+
+def test_each_source_pulls_a_manifest_of_its_own_name():
+    """Two tracks in one repository cannot share an asset filename."""
+    from admetus.bundle.manifest import RELEASE_TAGS, default_manifest_url
+
+    names = {default_manifest_url(s).rsplit("/", 1)[-1] for s in RELEASE_TAGS}
+    assert len(names) == len(RELEASE_TAGS)
+
+
 def test_a_source_with_no_release_has_no_default_to_pull_from():
     """Defaulting to the TDC release URL would fetch the wrong manifest and refuse it.
 

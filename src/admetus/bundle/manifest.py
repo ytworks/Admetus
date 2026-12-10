@@ -37,7 +37,7 @@ from typing import Any
 from admetus.bundle.load import available, read_metadata, verify
 from admetus.bundle.save import BUNDLE_FILE
 from admetus.data.download import fetch, sha256_file
-from admetus.data.registry import REGISTRY_FILES, TDC, command_for
+from admetus.data.registry import OPENADMET, REGISTRY_FILES, TDC, command_for
 from admetus.errors import ModelError, NetworkError
 from admetus.logging import get_logger
 from admetus.train.tuning import STUDIES_DIR
@@ -57,18 +57,30 @@ def manifest_file(source: str = TDC) -> str:
     return MANIFEST_FILE if source == TDC else f"{source}-{MANIFEST_FILE}"
 
 
-#: Sources with a published release to pull from. A source absent here has no
+#: The release each source's bundles are published as. A source absent here has no
 #: release yet, so there is no URL to default to and `models pull` asks for `--from`
-#: rather than fetching the other source's manifest and refusing it one bundle at a
-#: time.
-RELEASED_SOURCES = frozenset({TDC})
+#: rather than fetching another source's manifest and refusing it one bundle at a time.
+#:
+#: Pinned to a tag rather than to `releases/latest`, which was the convention while
+#: there was one release. There are two now, `latest` is a property of the repository
+#: and not of a source, and whichever release is published most recently takes it --
+#: publishing the OpenADMET bundles moved it off the TDC release and made
+#: `admetus models pull` 404 until the flag was put back. A tag cannot drift that way.
+RELEASE_TAGS: dict[str, str] = {
+    TDC: "models-v0.1.0",
+    OPENADMET: "openadmet-models-v0.1.0",
+}
+RELEASED_SOURCES = frozenset(RELEASE_TAGS)
 
 
 def default_manifest_url(source: str = TDC) -> str | None:
     """Where a source's release manifest lives, by convention, if it has one."""
-    if source not in RELEASED_SOURCES:
+    tag = RELEASE_TAGS.get(source)
+    if tag is None:
         return None
-    return f"https://github.com/ytworks/Admetus/releases/latest/download/{manifest_file(source)}"
+    return (
+        f"https://github.com/ytworks/Admetus/releases/download/{tag}/{manifest_file(source)}"
+    )
 
 #: Fixed timestamp for every archive member, so packaging is reproducible.
 FIXED_MTIME = 0
@@ -530,6 +542,7 @@ def install(
 __all__ = [
     "MANIFEST_FILE",
     "RELEASED_SOURCES",
+    "RELEASE_TAGS",
     "RESERVED_NAMES",
     "PublishedBundle",
     "PublishedFile",
