@@ -4,6 +4,10 @@ Every model in Admetus is trained on a publicly published dataset. Nothing here 
 redistributed: `admetus data fetch` downloads each file at use time from Harvard
 Dataverse, where Therapeutics Data Commons publishes them.
 
+# Therapeutics Data Commons
+
+The 29 endpoints of `admetus predict`.
+
 ## Licensing
 
 The datasets are licensed by their publishers, not by this project, and Admetus'
@@ -123,3 +127,153 @@ under `provenance.dataset`, so what a model was trained on can be reconstructed.
 - **`ld50`** contains inorganics, metals and mixtures that RDKit cannot
   featurize. Those rows are reported and excluded, never substituted.
 
+
+# OpenADMET data-catalogs
+
+A second source, served by `admetus openadmet`. Its models are trained by the same
+pipeline over the same feature space, and kept entirely apart: a separate registry, a
+separate models directory, separate manifests, and endpoint keys disjoint from the 29
+above. A bundle records which source it came from and is refused in the other's
+directory.
+
+Nothing is redistributed here either. `admetus openadmet data fetch` downloads each
+deposition at use time from the project's own repository.
+
+## Where it comes from, and how it is pinned
+
+[OpenADMET/data-catalogs](https://github.com/OpenADMET/data-catalogs), tag **v0.3.0**,
+commit `c95aff3aa35e0adfb2f684889b495d39948fdf71`. The parquet files are committed
+blobs rather than LFS pointers, so a commit-pinned
+`raw.githubusercontent.com` URL is immutable, and the SHA-256 recorded for each file
+is a second, independent check on the same bytes. That is a stronger guarantee than
+the Dataverse path above, where the publisher provides no checksum at all and the pin
+is trust on first use.
+
+The catalogs also name `s3://openadmet-data-public-dev` objects, which are not
+version-controlled. Those are not used: the git copies are the pinnable ones, and
+reading them needs no `intake`, no `s3fs` and no AWS credentials.
+
+The repository is Apache-2.0. The data in it is derived from **ChEMBL** and
+**PubChem**, whose own terms and primary references apply; check them on the source's
+own pages rather than relying on this summary.
+
+## What is registered here
+
+46 endpoints, 152,978 labelled rows, every one an `*_aggregated.parquet` deposition
+of the ChEMBL 37 or PubChem snapshot.
+
+| Family | Endpoints | Rows | Label column | Unit |
+|---|---|---|---|---|
+| LogD | 1 | 26,425 | `standard_value_mean` | logD |
+| Caco-2 permeability | 3 | 11,072 | `LogPapp`, `standard_value_mean` | log10(cm/s), 10^-6 cm/s |
+| MDCK permeability | 3 | 4,064 | `standard_value_mean` | 10^-6 cm/s |
+| Plasma protein binding | 2 | 6,718 | `LogUnbound` | log10(percent unbound) |
+| pChEMBL, mixed assay types | 11 | 65,169 | `pchembl_value_mean` | pChEMBL |
+| pIC50 | 13 | 26,112 | `pchembl_value_mean` | pIC50 |
+| pKi | 5 | 2,157 | `pchembl_value_mean` | pKi |
+| pEC50 | 6 | 4,908 | `pchembl_value_mean` | pEC50 |
+| Tox21 | 2 | 6,353 | `OPENADMET_LOGAC50` | pAC50 |
+
+The registry is generated, not typed: `scripts/openadmet_inventory.py` reads every
+deposition and records its digest, row count and column ranges, and
+`scripts/openadmet_registry.py` turns that report into
+`src/admetus/data/openadmet.yaml`. 46 entries each carrying a digest cannot be
+hand-copied correctly, and a registry with one wrong digest refuses a dataset for a
+reason nobody can find.
+
+## What the files actually contain, which is not what the guidelines say
+
+The repository publishes
+`openadmet_activity_data_deposition_guidelines.pdf`, which requires every aggregated
+file to carry `OPENADMET_TARGET`, `OPENADMET_TARGET_ID`, `OPENADMET_ENDPOINT`,
+`OPENADMET_UNITS`, `OPENADMET_SOURCE`, `OPENADMET_SOURCE_VERSION` and `n_records`.
+
+**69 of the 78 files carry none of them.** Nine carry only `n_records`. What they do
+carry is `OPENADMET_CANONICAL_SMILES`, `OPENADMET_INCHIKEY` and the `assay_id_count`
+the guidelines say to replace. The two Tox21 files name their identifier `INCHIKEY`
+instead.
+
+So the `target`, `endpoint_type` and `unit` in the registry are **declared from the
+deposition path, not verified against the file**. There is nothing in the data to
+check them against. The registry says so in its own header rather than implying a
+check it does not make.
+
+The per-collection `README.md` the guidelines require, recording units, the
+aggregation rule, the trimming bounds and the licence, does not exist for
+`ChEMBL_LogD`, `CHEMBL_CACO2` or `ChEMBL_Microsomal`. The files are the only source of
+truth, which is why reading them came first.
+
+## Normalization applied to the depositions
+
+| Endpoint | What differs from the deposition |
+|---|---|
+| `logd`, `caco2_papp_ab`, `caco2_papp_ba`, `ppb_human`, `ppb_mouse` | The `trimmed/` deposition is used, not the base one |
+| all | `standard_value_median` is never read; see below |
+| all | Rows with no value in the selected column are dropped and counted. The depositions are sparse |
+
+**`trimmed/` trims one column, not the file.** In `ChEMBL37_LogD` the base
+`standard_value_mean` spans -13.29 to 4486, which is not a logD. In the `trimmed/`
+copy that column spans -4 to 8 -- but `standard_value_median` in the same trimmed file
+still spans -13.29 to 4486. Reading the median column from a trimmed deposition
+silently undoes the trimming, so the median columns are not used at all.
+
+The trimmed Caco-2 and PPB depositions are also the only ones carrying the derived log
+columns `LogPapp` and `LogUnbound`, which are the model-ready values.
+
+## What was measured and left out
+
+Recorded rather than omitted silently: "we looked and decided not to" and "we never
+looked" are different, and only one of them is honest.
+
+- **The microsomal depositions (HLM, MLM, RLM; 6 files).** Both the `scaled` and
+  `unscaled` variants carry negative clearances and span five to six orders of
+  magnitude against a median near 30-125 -- HLM scaled runs -66.6 to 2,691,000. There
+  is no trimmed variant, no derived log column, and no collection README defining what
+  `scaled` means. Clipping or log-transforming them here would invent a preprocessing
+  step the publisher does not publish.
+- **Seven depositions below the row floor**, with their measured counts:
+  `ChEMBL_Ki_PXR` (2), `ChEMBL_Ki_CYP2J2` (4), `ChEMBL_Ki_AHR` (8),
+  `ChEMBL_IC50_CYP2J2` (48), `ChEMBL_permissive_CYP2J2` (48), `ChEMBL_Ki_CYP1A2` (50),
+  `ChEMBL_IC50_CAR` (65). The training portion is 80% of the rows and `cv_folds`
+  refuses below three folds of 20 validation rows each, so 75 labelled rows is the
+  smallest dataset that can be scored at all.
+- **The `ChEMBL_IC50_CYP_` and `ChEMBL_IC50_CYP_TDI_` slices (14 files).** The first
+  duplicates the top-level IC50 deposition for the same target to within a few dozen
+  rows; the second is time-dependent inhibition, 2 to 191 rows per target.
+- **`*_raw.parquet`**, which is one row per measurement with document provenance
+  rather than one row per compound.
+- **The ChEMBL 35 depositions**, superseded by ChEMBL 37 in the same collections.
+- **BindingDB, EveBio and `ChEMBL_GPCR_aminergic`** (about 130 aggregated files, 107
+  of them aminergic GPCRs). These are potency against arbitrary targets rather than
+  ADMET properties, and including them would change what this tool is.
+- **`catalogs/structures/`**, which holds protein structures rather than a
+  SMILES-to-label table.
+
+## The PXR challenge split
+
+One OpenADMET endpoint has a published train/test partition and a public leaderboard:
+the PXR blind challenge, at
+[openadmet/pxr-challenge-train-test](https://huggingface.co/datasets/openadmet/pxr-challenge-train-test),
+CC-BY-4.0. `admetus openadmet benchmark` trains on its 4,139-row training split and
+scores its 513-compound test set, which is the protocol the leaderboard's entrants
+followed. Every other endpoint is reported on the random held-out set, because
+inventing a partition and printing the score beside a leaderboard would have it read
+as comparable when it is not.
+
+The files are pinned to dataset revision `063e723841063c2dfa86231f58fb59a6a738d113`
+rather than to `main`: the dataset's own changelog records a SMILES correction, so a
+copy taken from the branch before that date is a different dataset under the same
+name. The test labels live in `pxr-challenge_TEST_PHASE_1_UNBLINDED.csv` (253
+compounds) and `pxr-challenge_TEST_PHASE_2_UNBLINDED.csv` (260); the `TEST_BLINDED`
+file is the same compounds with the labels removed.
+
+**Leakage was measured, not assumed.** A model trained on a ChEMBL PXR deposition and
+scored on those 513 compounds is only scored on held-out rows if none of them is in
+its training data, and both come from public sources.
+`scripts/openadmet_pxr_overlap.py` compares standardized InChIKeys -- the structures
+as the pipeline sees them, since the same molecule is written differently by different
+curators -- and found **zero** overlap for all four PXR depositions
+(`pxr_permissive` 952 rows, `pxr_ic50` 206, `pxr_ec50` 655, `pxr_tox21` 3,333). The
+script refuses to report "clean" unless the depositions are shown to overlap *each
+other*, which they do heavily by construction, because a comparison that is broken and
+a comparison that finds nothing look identical from the outside.
