@@ -160,12 +160,28 @@ def oof_comparison(models_dir: Path, source: str = TDC) -> dict[str, object]:
     }
 
 
-def held_out_table(models_dir: Path, official_only: bool = False, source: str = TDC) -> str:
-    """One row per endpoint: the held-out metric with its bootstrap interval."""
+def held_out_table(
+    models_dir: Path,
+    official_only: bool = False,
+    source: str = TDC,
+    extra_metric: str | None = None,
+) -> str:
+    """One row per endpoint: the held-out metric with its bootstrap interval.
+
+    ``extra_metric`` adds a second, scale-free column. It exists because a column of
+    MAEs is only readable when the rows share a unit, and the OpenADMET endpoints do
+    not: `caco2_papp_ab` is log10(cm/s) and scores 0.4157, while `caco2_papp_all` is
+    the same assay published on the linear scale and scores 9.3136 -- a number that
+    says nothing next to the first, and looks like a broken model until you see that
+    its Spearman is 0.62. The rank correlation is comparable across units; the MAE is
+    not, and the table should not invite the comparison silently.
+    """
     keep, excluded = eligible(models_dir, source)
+    extra_header = f" {extra_metric.capitalize()} |" if extra_metric else ""
+    extra_rule = "---|" if extra_metric else ""
     lines = [
-        "| Endpoint | Task | Metric | Held-out | 95% CI | n |",
-        "|---|---|---|---|---|---|",
+        f"| Endpoint | Task | Metric | Held-out | 95% CI | n |{extra_header}",
+        f"|---|---|---|---|---|---|{extra_rule}",
     ]
     for endpoint in all_endpoints(source):
         if official_only and not endpoint.in_official_group:
@@ -179,15 +195,22 @@ def held_out_table(models_dir: Path, official_only: bool = False, source: str = 
             # under "random 20%".
             why = excluded.get(endpoint.key)
             suffix = f"  <!-- omitted: measured on {why} -->" if why else ""
-            lines.append(f"| `{endpoint.key}` | {task} | {endpoint.metric} | - | - | - |{suffix}")
+            blank = " - |" if extra_metric else ""
+            lines.append(
+                f"| `{endpoint.key}` | {task} | {endpoint.metric} | - | - | - |{blank}{suffix}"
+            )
             continue
         primary = (meta.get("metrics") or {}).get("primary") or {}
+        extra = ""
+        if extra_metric:
+            value = (meta.get("metrics") or {}).get(extra_metric)
+            extra = f" {_format(value, extra_metric)} |"
         lines.append(
             f"| `{endpoint.key}` | {task} | {endpoint.metric} | "
             f"{_format(primary.get('value'), endpoint.metric)} | "
             f"[{_format(primary.get('ci_low'), endpoint.metric)}, "
             f"{_format(primary.get('ci_high'), endpoint.metric)}] | "
-            f"{primary.get('n', '-')} |"
+            f"{primary.get('n', '-')} |{extra}"
         )
     return "\n".join(lines)
 
@@ -268,11 +291,16 @@ def main() -> int:
         help="Which registry the bundles belong to. The per-area grouping below is a "
              "list of TDC keys and is only printed for that source.",
     )
+    parser.add_argument(
+        "--extra-metric", default=None,
+        help="A second, scale-free column (e.g. spearman), for a source whose rows "
+             "do not share a unit.",
+    )
     args = parser.parse_args()
 
     print(f"<!-- {summary(args.models_dir, args.source)} -->\n")
     print("### Held-out, on the random 20%\n")
-    print(held_out_table(args.models_dir, source=args.source))
+    print(held_out_table(args.models_dir, source=args.source, extra_metric=args.extra_metric))
     if args.official:
         print("\n### Official protocol\n")
         print(official_table(args.official, args.source))
