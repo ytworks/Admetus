@@ -1,7 +1,9 @@
 # Admetus
 
+[![CI](https://github.com/ytworks/Admetus/actions/workflows/ci.yml/badge.svg)](https://github.com/ytworks/Admetus/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue.svg)
+[![Models](https://img.shields.io/badge/models-v0.1.0-blue.svg)](https://github.com/ytworks/Admetus/releases/tag/models-v0.1.0)
 
 [English](README.md) | **日本語**
 
@@ -13,16 +15,23 @@ Admetus は SMILES から ADMET 特性を予測します。公開データセッ
 SMILES の列を持つ CSV を渡すと予測列を追記します。それ以外の列は、受け取ったままバイト単位で
 変えずに返します。
 
-> **状態: バージョン 0.1。** 全 29 エンドポイントの学習済みバンドルを
+```bash
+admetus models pull --all
+admetus predict -i compounds.csv -o predicted.csv --all
+```
+
+> **状態: バージョン 0.1。インターフェースは今後変わることがあります。** 全 29 エンドポイントの
+> 学習済みバンドルを
 > [`models-v0.1.0`](https://github.com/ytworks/Admetus/releases/tag/models-v0.1.0) として
-> 公開しています。`admetus models pull --all` が各アーカイブを検証しながら導入します。
-> インターフェースは今後変わることがあります。
+> 公開しています。`admetus models pull --all` が各アーカイブを検証しながら導入します。これらは
+> 公開された ADMET 実測値に当てはめた統計モデルで、研究用途のものです。アッセイの代わりにはならず、
+> 臨床判断や規制対応に使えることを検証したものでもありません。
 
 - [特長](#特長)
-- [仕組み](#仕組み)
 - [必要なもの](#必要なもの)
 - [インストール](#インストール)
 - [クイックスタート](#クイックスタート)
+- [仕組み](#仕組み)
 - [CLI リファレンス](#cli-リファレンス)
 - [出力列](#出力列)
 - [エンドポイント](#エンドポイント)
@@ -30,6 +39,8 @@ SMILES の列を持つ CSV を渡すと予測列を追記します。それ以�
 - [設定](#設定)
 - [制限](#制限)
 - [開発](#開発)
+- [貢献](#貢献)
+- [引用](#引用)
 - [参考文献](#参考文献)
 - [ライセンス](#ライセンス)
 
@@ -37,6 +48,9 @@ SMILES の列を持つ CSV を渡すと予測列を追記します。それ以�
 
 - **29 エンドポイント**、公開データセットごとに 1 モデル。Therapeutics Data Commons の ADMET
   ベンチマークグループの 22 データセットと、さらに 7 件の公開 ADMET データセット。
+- **学習済みモデルを公開し、検証して導入します。** `admetus models pull --all` が 29 バンドルを
+  導入します。各アーカイブは digest のマニフェストと照合し、列空間や golden フィンガープリントが
+  インストールと食い違うバンドルは、予測に使う前に拒否します。
 - **他の列には手を付けません。** 引用符・改行コード・BOM・文字エンコーディング・列名の重複・
   列順はすべてそのまま残ります。解釈するのは SMILES 列だけです。
 - **失敗した分子は報告し、別の分子に置き換えません。** パースできない入力は予測セルが空になり
@@ -49,31 +63,9 @@ SMILES の列を持つ CSV を渡すと予測列を追記します。それ以�
 - **プログラムのための設計。** `admetus endpoints --json` が全エンドポイントと出力列を説明するので、
   呼び出し側はこのファイルを読まずに呼び出しを組み立てられます。`admetus doctor` は 1 回の呼び出しで
   「予測できるか、できないなら何を直すか」を答えます。
-
-## 仕組み
-
-エンドポイントごとに個別に学習します。データセット間で化合物も単位もアッセイも共有していないためです。
-
-1. **公開された行をそのままパースする。** SMILES は RDKit に渡すだけで、他に何もしません。塩の
-   除去も電荷の中和も重複除去もありません。したがって同じ分子を指す 2 行は 2 行のまま残り、
-   分割の両側に入り得ます。どの程度起きるかは後述の「限界」に記載しています。
-2. **特徴量化する。** Morgan フィンガープリントと 2D ファーマコフォアシグネチャを連結します。
-   ファーマコフォア側は 2 点または 3 点のファーマコフォア特徴の組と各ペアのトポロジカル距離を
-   列挙するので、1 ビットが「ドナーとアクセプターが 4〜5 結合離れ、芳香環が両方から 6〜7 結合」
-   のような意味を持ちます。
-3. **ランダムに 20% をホールドアウトし**（seed 固定）、残りを fold に分ける。fold ごとに
-   1 モデルを学習し、各モデルは自分の検証行で early stopping する。アンサンブルはその平均で、
-   モデル間のばらつきを予測値の隣に出す。
-4. **fold ごとに個別にチューニングして学習する。** 自動チューナーを fold ごとに 1 回実行し、
-   その fold の検証行を watchlist として使い、チューナーが選んだ booster をアンサンブルの
-   メンバーにする。したがって fold ごとにパラメータが異なり、試行数も fold ごとになる。
-5. **1 度だけ測る。** ホールドアウトした 20% を 1 度だけ採点し、エンドポイント固有の指標と
-   ブートストラップ区間で報告する。
-
-データには途中で他に何もしません。標準化なし、重複の畳み込みなし、ラベル変換なし、出力の
-クランプなし、列の枝刈りなし、確率の校正なし。ラベルは公開されたままの値で、LightGBM には
-89,852 列のベクトルをそのまま渡します。これらはいずれも一度ここで実装して削除したもので、
-複数は実測で有害でした。各々の代償は `docs/benchmark.md` に記録しています。
+- **予測だけなら依存は小さいまま。** 予測に必要なのは RDKit・LightGBM・NumPy・SciPy・click・
+  PyYAML です。pandas・Optuna・scikit-learn は `train` の extra にあり、予測の経路はそのどれも
+  import しません。
 
 ## 必要なもの
 
@@ -81,7 +73,10 @@ SMILES の列を持つ CSV を渡すと予測列を追記します。それ以�
 - OpenMP ランタイム。LightGBM の wheel はこれにリンクしていますが同梱していないため、無いと
   最初の予測が何も説明しない `dlopen` エラーで失敗します。`admetus doctor` が直し方を示します。
 - macOS (arm64 または x86_64) もしくは Linux (amd64 または arm64)
-- 全エンドポイントで予測する場合、メモリ 3 GB 程度
+- メモリを決めるのは読み込むバンドルの数で、予測する行数ではありません。全 29 エンドポイントの
+  実行は 9,982 分子で最大 778 MiB、3 分子でも 686 MiB、1 エンドポイントなら 234 MiB でした。
+  測定した環境とコマンドは [docs/benchmark.md](docs/benchmark.md) にあります。
+- ディスク: 公開している 29 バンドルはダウンロード 42 MB、展開後は約 200 MB です。
 
 ## インストール
 
@@ -97,7 +92,16 @@ Debian / Ubuntu では次のとおりです。
 sudo apt-get install -y libgomp1
 ```
 
-そのうえでパッケージを入れます。
+そのうえでパッケージを入れます。PyPI には未公開なので、チェックアウトから入れてください。
+
+```bash
+git clone https://github.com/ytworks/Admetus.git
+cd Admetus
+uv pip install -e .
+```
+
+予測はこれだけで動きます。学習・チューニング・公式プロトコルには `train` の extra が必要で、
+pandas・Optuna・scikit-learn はそこに入っています。
 
 ```bash
 uv pip install -e '.[train]'
@@ -109,12 +113,22 @@ uv pip install -e '.[train]'
 admetus doctor
 ```
 
+`doctor` は予測できるとき 0、インストールは正常でバンドルが無いとき 3（新しいチェックアウトの
+通常の状態）、インストール自体が壊れているとき 1 を返します。自動化された呼び出し側は 0 と 3 を
+許容し、それ以外で失敗させてください。
+
 ### Docker
 
-イメージには OpenMP ランタイムが入っているので、ほかに何も必要ありません。
+イメージには OpenMP ランタイムが入っているので、ほかに何も必要ありません。`v*` タグを push すると
+`Publish image` ワークフローが `ghcr.io/ytworks/admetus` に公開しますが、今あるタグはモデルの
+リリースだけです。バージョンタグを切るまでは、このリポジトリの Dockerfile からビルドしてください。
 
 ```bash
-docker run --rm -v "$PWD:/data" ghcr.io/ytworks/admetus:latest endpoints
+docker build -f docker/Dockerfile -t admetus .
+```
+
+```bash
+docker run --rm -v "$PWD:/data" admetus endpoints
 ```
 
 予測にはバンドルも必要です。イメージは `/models` から読むので、バンドルのあるディレクトリを
@@ -122,26 +136,22 @@ docker run --rm -v "$PWD:/data" ghcr.io/ytworks/admetus:latest endpoints
 モデルが見つかりません。
 
 ```bash
-docker run --rm -v "$PWD:/data" -v "$PWD/models:/models" ghcr.io/ytworks/admetus:latest predict -i /data/in.csv -o /data/out.csv --endpoint dili
+docker run --rm -v "$PWD:/data" -v "$PWD/models:/models" admetus predict -i /data/in.csv -o /data/out.csv --endpoint dili
 ```
 
 ## クイックスタート
+
+公開しているモデルを導入します。各アーカイブは展開前にリリースのマニフェストの digest と照合し、
+導入後のバンドルはローダー自身の検証にも通します。
+
+```bash
+admetus models pull --all
+```
 
 予測できるものと、どのモデルが手元にあるかを一覧します。
 
 ```bash
 admetus endpoints
-```
-
-データセットを取得してモデルを学習します。各データセットの digest はレジストリにピン留めしてあるので、
-一致しないファイルは採用せず拒否します。
-
-```bash
-admetus data fetch --endpoint dili
-```
-
-```bash
-admetus train --endpoint dili --time-budget 600
 ```
 
 ファイルを使わず 1 構造だけ予測します。
@@ -150,10 +160,23 @@ admetus train --endpoint dili --time-budget 600
 admetus predict --smiles 'CC(=O)Oc1ccccc1C(=O)O' --endpoint dili --json
 ```
 
-CSV に対して予測し、列を追記してレポートを書き出します。
+CSV に対して予測し、列を追記してレポートを書き出します。`--all` はモデルがある全エンドポイントを
+予測し、`--strict` は分子が 1 つでも失敗したら終了コードを 0 以外にします。
 
 ```bash
 admetus predict -i compounds.csv -o predicted.csv --endpoint dili --report report.json
+```
+
+学習が必要なのは、バンドルを再現する場合か、作り方を変える場合だけです。まずデータセットを
+取得します。各データセットの digest はレジストリにピン留めしてあるので、一致しないファイルは
+採用せず拒否します。
+
+```bash
+admetus data fetch --endpoint dili
+```
+
+```bash
+admetus train --endpoint dili --time-budget 600
 ```
 
 全エンドポイントを学習します。数時間かかり、既にモデルがあるものはスキップし、再開できます。
@@ -180,15 +203,37 @@ admetus benchmark fetch
 admetus benchmark run --all --time-budget 300 --report official.json
 ```
 
-手元のバンドルをリリース用にまとめ、公開済みのものを導入します。
+手元のバンドルを digest のマニフェスト付きでリリース用にまとめます。同じバンドルを 2 回
+パッケージすると、バイト単位で同一のアーカイブになります。
 
 ```bash
 admetus models package --out dist/models
 ```
 
-```bash
-admetus models pull --all
-```
+## 仕組み
+
+エンドポイントごとに個別に学習します。データセット間で化合物も単位もアッセイも共有していないためです。
+
+1. **公開された行をそのままパースする。** SMILES は RDKit に渡すだけで、他に何もしません。塩の
+   除去も電荷の中和も重複除去もありません。したがって同じ分子を指す 2 行は 2 行のまま残り、
+   分割の両側に入り得ます。どの程度起きるかは後述の「制限」に記載しています。
+2. **特徴量化する。** Morgan フィンガープリントと 2D ファーマコフォアシグネチャを連結します。
+   ファーマコフォア側は 2 点または 3 点のファーマコフォア特徴の組と各ペアのトポロジカル距離を
+   列挙するので、1 ビットが「ドナーとアクセプターが 4〜5 結合離れ、芳香環が両方から 6〜7 結合」
+   のような意味を持ちます。
+3. **ランダムに 20% をホールドアウトし**（seed 固定）、残りを fold に分ける。fold ごとに
+   1 モデルを学習し、各モデルは自分の検証行で early stopping する。アンサンブルはその平均で、
+   モデル間のばらつきを予測値の隣に出す。
+4. **fold ごとに個別にチューニングして学習する。** 自動チューナーを fold ごとに 1 回実行し、
+   その fold の検証行を watchlist として使い、チューナーが選んだ booster をアンサンブルの
+   メンバーにする。したがって fold ごとにパラメータが異なり、試行数も fold ごとになる。
+5. **1 度だけ測る。** ホールドアウトした 20% を 1 度だけ採点し、エンドポイント固有の指標と
+   ブートストラップ区間で報告する。
+
+データには途中で他に何もしません。標準化なし、重複の畳み込みなし、ラベル変換なし、出力の
+クランプなし、列の枝刈りなし、確率の校正なし。ラベルは公開されたままの値で、LightGBM には
+89,852 列のベクトルをそのまま渡します。これらはいずれも一度ここで実装して削除したもので、
+複数は実測で有害でした。各々の代償は [docs/benchmark.md](docs/benchmark.md) に記録しています。
 
 ## CLI リファレンス
 
@@ -213,6 +258,9 @@ admetus models pull --all
 
 エンドポイントを選ぶコマンドはすべて、繰り返し指定できる `--endpoint KEY` と `--all` を取ります。
 
+サポートするインターフェースはコマンドラインです。パッケージは import でき `admetus.__version__`
+は安定していますが、Python API は安定ではなく、パイプラインと一緒に変わります。
+
 ### 終了コード
 
 | コード | 意味 |
@@ -233,14 +281,14 @@ admetus models pull --all
 
 ## 出力列
 
-既定ではエンドポイントごとに 3 列を、行の末尾に追記します。
+エンドポイントごとに 2 列を行の末尾に追記し、ファイル全体に対して `admetus_error` 列を 1 つ
+足します。したがって `admetus predict --all` は予測列 58 列とエラー列 1 列を追加します。
 
 | 列 | 意味 |
 |---|---|
 | `<key>` | 予測値。fold モデル間の平均。分類では LightGBM が出す確率で、**校正はしていません**。回帰では公開されている尺度の上での値 |
 | `<key>_ens_sd` | fold アンサンブル間の不一致。log 尺度のエンドポイントでは `<key>_sd_log10` という名前になる。log 値の標準偏差は公開単位での標準偏差ではないため |
-
-さらに `admetus_error` 列が、分子を使えなかったときの理由を持ちます。
+| `admetus_error` | その分子を使えなかった理由。使えた場合は空 |
 
 `--column-prefix` はすべてに接頭辞を付けるので、自分の列との衝突を構造的に不可能にできます。
 
@@ -254,16 +302,17 @@ admetus models pull --all
 
 ## エンドポイント
 
-29 エンドポイント。official と記した 22 件が Therapeutics Data Commons の ADMET ベンチマーク
-グループのデータセットです。
+29 エンドポイント。印の無い 22 件が Therapeutics Data Commons の ADMET ベンチマークグループの
+データセットで、後述の公式プロトコルを実行できるのはこの 22 件です。† を付けた 7 件は、公開された
+分割の無い別の公開データセットです。
 
 | 領域 | エンドポイント |
 |---|---|
-| 吸収 | `caco2`, `pampa`, `hia`, `pgp`, `bioavailability` |
+| 吸収 | `caco2`, `pampa`†, `hia`, `pgp`, `bioavailability` |
 | 分布 | `lipophilicity`, `solubility`, `bbb`, `ppbr`, `vdss` |
-| 代謝 | `cyp1a2_veith`, `cyp2c9_veith`, `cyp2c19_veith`, `cyp2d6_veith`, `cyp3a4_veith`, `cyp2c9_substrate`, `cyp2d6_substrate`, `cyp3a4_substrate` |
+| 代謝 | `cyp1a2_veith`†, `cyp2c9_veith`, `cyp2c19_veith`†, `cyp2d6_veith`, `cyp3a4_veith`, `cyp2c9_substrate`, `cyp2d6_substrate`, `cyp3a4_substrate` |
 | 排泄 | `half_life`, `clearance_hepatocyte`, `clearance_microsome` |
-| 毒性 | `ld50`, `herg`, `herg_karim`, `ames`, `dili`, `carcinogens`, `skin_reaction`, `tox21_nr_ar` |
+| 毒性 | `ld50`, `herg`, `herg_karim`†, `ames`, `dili`, `carcinogens`†, `skin_reaction`†, `tox21_nr_ar`† |
 
 `admetus endpoints --json` が各エンドポイントの完全な説明を返します。単位・指標・追加する出力列・
 ローカルにモデルがあるかどうかを含みます。
@@ -273,7 +322,7 @@ admetus models pull --all
 - `herg` と `herg_karim` は同じアッセイの別キュレーションで、化合物が大きく重複しています。
   この 2 列は独立した証拠ではありません。実用の予測には 20 倍大きい `herg_karim` を、公開
   リーダーボードとの比較には `herg` を使ってください。
-- CYP 阻害の 5 パネルは同じスクリーニングライブラリ由来なので、誤差も適用範囲の判定も相関します。
+- CYP 阻害の 5 パネルは同じスクリーニングライブラリ由来なので、誤差も相関します。
 - `tox21_nr_ar` はアンドロゲン受容体という 1 つのアッセイで、一般的な毒性ではありません。
 
 ## ベンチマーク
@@ -320,7 +369,8 @@ admetus models pull --all
 | `skin_reaction` | classification | auroc | 0.7778 | [0.6567, 0.8874] | 81 |
 | `tox21_nr_ar` | classification | auprc | 0.5257 | [0.4111, 0.6287] | 1452 |
 
-学習は `admetus train --all --time-budget 240`、すなわち fold あたり 240 秒のチューニングで、
+これは `models-v0.1.0` リリースが出荷しているバンドルです。学習は
+`admetus train --all --time-budget 240`、すなわち fold あたり 240 秒のチューニングで、
 エンドポイントあたり 12 分です。1 行の再現は `admetus train --endpoint dili --time-budget 240`、
 読み出しは `admetus evaluate` です。
 
@@ -364,6 +414,17 @@ TDC ADMET ベンチマークグループの 22 エンドポイントを、各デ
 admetus benchmark run --all --time-budget 60 --report official.json
 ```
 
+22 エンドポイント × 5 シードは実時間で数時間になるので、この実行はエンドポイントを分けて
+プロセスに分散し、各レポートをマージできます。
+
+```bash
+python scripts/merge_benchmark_reports.py shard-1.json shard-2.json shard-3.json -o official.json
+```
+
+マージは、同じエンドポイントを採点した 2 つのレポートを拒否します（2 つの測定値のどちらかを選ぶ
+ことは、このプロジェクトが数値に対して唯一しないことです）。また、シード・チューニングの有無・
+fold あたりの予算・分割アーカイブの digest が食い違うシャードも拒否します。
+
 この表と併せて読むべきことが 4 つあります。
 
 - **チューニング予算が、公開バンドルのものと同じではありません。** これは fold あたり 60 秒、
@@ -405,7 +466,7 @@ admetus benchmark run --all --time-budget 60 --report official.json
 ## 設定
 
 特徴量空間は全エンドポイントで 1 つです。Morgan 半径 6・2,048 ビットに 2 点および 3 点の
-薬理フォアシグネチャを連結した 89,852 列で、選ぶ余地はなく、選ぶためのフラグもありません。
+ファーマコフォアシグネチャを連結した 89,852 列で、選ぶ余地はなく、選ぶためのフラグもありません。
 
 データセットの大きさから決まるものは 2 つだけ残っており、どちらも特徴量空間には触れません。
 学習側が支えられる fold 数と、指標を点推定として読めない小ささかどうか（`low_confidence`）です。
@@ -419,6 +480,9 @@ admetus benchmark run --all --time-budget 60 --report official.json
 
 ## 制限
 
+- **研究用途です。** これらは公開された ADMET 実測値に当てはめた統計モデルで、絞り込みや
+  順位付けには役立ちます。アッセイの代わりにはならず、臨床判断や規制対応に使えることを検証した
+  ものでもありません。
 - **モデルは fold あたり 240 秒のチューニング予算で学習しています。** 予算を増やせば、より良い
   パラメータが見つかるエンドポイントもあり得ます。公開しているバンドルはこの予算で到達した結果です。
 - **2D のみ。** コンフォマーを生成しないので、立体化学はモデルから見えません。鏡像異性体は同じ
@@ -434,12 +498,17 @@ admetus benchmark run --all --time-budget 60 --report official.json
 - **予測区間はありません。** conformal 区間がありましたが、回帰 9 エンドポイント中 8 で過剰に
   カバーし使えませんでした。残るのは `<key>_ens_sd` で、これは食い違いの尺度であり誤差範囲では
   ありません。
+- **確率は校正していません。** 分類の列は LightGBM が出す確率そのものです。校正は試して削除
+  しました。out-of-fold 予測に当てはめた Platt の傾きが `carcinogens` で -37.6 になり、順位を
+  反転させました。
 - **交差検証スコアには偏りがあり**、そのように記録しています。報告するのはホールドアウトの数値だけです。
 - **小規模データセット。** 4 つのエンドポイントは化合物が 600 件未満で、テストセットが 120 分子を
   下回り、指標の区間が広くなります。これらには `low_confidence` の印が付きます。
 - **探索空間は自動チューナーが持っています。** その `feature_fraction` のグリッドは 0.4 から始まり、
   非常に疎な二値行列には高すぎます。またチューナーは LightGBM 自身の希少列フィルタを無効にします。
-  明示的な列枝刈りがそれを補い、エンドポイントごとに記録されます。
+  それを補うものはもうありません。この事実が正当化していた明示的な列枝刈りは、参照実装が枝刈りを
+  しないこと、そして参照実装に合わせた方が実測で良かったことから削除しました。どの実行を
+  どれと比較してよいかは [docs/benchmark.md](docs/benchmark.md) に書いてあります。
 
 ## 開発
 
@@ -458,8 +527,57 @@ uv run ruff check . && uv run pytest
 uv run pytest -m 'not slow'
 ```
 
+2 つの README は互いに照合されます。見出しの構成、コードブロックの中のコマンド、リンク、そして
+表の数値セルすべてです。
+
 ```bash
 python scripts/check_readme_pair.py
+```
+
+上の精度の表は手で書き換えるのではなく、バンドルから生成します。
+
+```bash
+python scripts/benchmark_tables.py --models-dir models --official docs/official-protocol-report.json
+```
+
+## 貢献
+
+Issue と Pull Request を歓迎します。ここでのレビューが何を求めるかは、ほぼ 2 つの方針で
+説明できます。どちらを出す前にも知っておく価値があります。
+
+**参照実装が仕様です。** 特徴量化・分割・アンサンブル・出力を定義しているのは `models.py` と
+`Carcinogens_Lagunin` ノートブックです。それを超えるものは追加であり、追加は依頼があり、さらに
+実測で価値があると示されて初めて残ります。最初のブランチのレビュー指摘は、どれも
+特徴量化→学習→予測の経路にはありませんでした。すべてその上に足した層にあり、それらの層の多くは
+また消えています。各々の代償は [docs/benchmark.md](docs/benchmark.md) に記録しています。
+
+**測っていない数値は入りません。** 精度の表はバンドルから生成し、2 つの README は同じ数値を持ち、
+CI が数値セルを全件比較します。推定も、プレースホルダも、もっともらしい数字での穴埋めもしません。
+
+そのうえで実務的な規則です。
+
+- 2 つの README は一緒に変更します。それを確認するのが `scripts/check_readme_pair.py` です。
+- テストはネットワークに触れてはいけません。データセットは同梱せず取得し、テストはフィクスチャを
+  使います。
+- 現在の挙動を主張しているテストは契約です。変更でテストが落ちたら、挙動とテストのどちらが
+  間違っているかを判断し、どちらなのかをコミットメッセージに書いてください。
+- `ruff`、行長 120 列。コミットメッセージは `<type>: <description>`。
+- バグ報告は、実行したコマンドそのもの、`admetus doctor --json` の出力、プラットフォームと
+  Python のバージョンが揃っていると一番役立ちます。
+
+## 引用
+
+Admetus が公開成果に寄与した場合は、ソフトウェアと、モデルの学習に使ったデータセットの両方を
+引用してください。データセットごとの引用は
+[docs/data-sources.md](docs/data-sources.md) にまとめてあります。
+
+```bibtex
+@software{admetus,
+  title = {Admetus: ADMET property prediction from SMILES},
+  author = {ytworks},
+  year = {2026},
+  url = {https://github.com/ytworks/Admetus}
+}
 ```
 
 ## 参考文献
@@ -475,13 +593,12 @@ CC BY 4.0 です。
 - Ke et al., *LightGBM: A Highly Efficient Gradient Boosting Decision Tree*, NeurIPS 2017.
 - Akiba et al., *Optuna: A Next-generation Hyperparameter Optimization Framework*, KDD 2019.
   [arXiv:1907.10902](https://arxiv.org/abs/1907.10902)
-- Bemis and Murcko, *The Properties of Known Drugs. 1. Molecular Frameworks*, Journal of Medicinal
-  Chemistry, 1996.
 - Rogers and Hahn, *Extended-Connectivity Fingerprints*, Journal of Chemical Information and
   Modeling, 2010.
 - [RDKit](https://www.rdkit.org/) を化学情報処理に使っています。2D ファーマコフォアシグネチャも含みます。
 
 ## ライセンス
 
-Apache-2.0。[LICENSE](LICENSE) を参照してください。データセットにはそれぞれのライセンスがあり、
-[docs/data-sources.md](docs/data-sources.md) にまとめています。
+Apache-2.0。[LICENSE](LICENSE) を参照してください。公開しているモデルバンドルは
+[docs/data-sources.md](docs/data-sources.md) に挙げたデータセットで学習しており、それらには
+それぞれのライセンスがあります。
