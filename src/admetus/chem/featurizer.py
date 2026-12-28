@@ -114,6 +114,25 @@ def featurize_one(
     return project(idx, col_map), result.canonical, None, result.changed
 
 
+def golden_fingerprint(spec: FeaturizerSpec) -> str:
+    """Identify the actual RDKit feature space used for studies and bundles."""
+    import hashlib
+
+    molecules = (
+        "CC(=O)Oc1ccccc1C(=O)O",
+        "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+        "Cc1ccc(NC(=O)c2ccc(CN3CCN(C)CC3)cc2)cc1Nc1nccc(-c2cccnc2)n1",
+    )
+    digest = hashlib.blake2b(digest_size=16)
+    for smiles in molecules:
+        indices, canonical, reason, _ = featurize_one(smiles, spec)
+        if indices is None:  # pragma: no cover - the fixtures always parse
+            raise RuntimeError(f"golden molecule failed to featurize: {reason}")
+        digest.update(canonical.encode())
+        digest.update(indices.tobytes())
+    return digest.hexdigest()
+
+
 def build_csr(index_lists: list[np.ndarray], n_cols: int) -> sparse.csr_matrix:
     """Assemble a binary CSR matrix from per-row column indices.
 
@@ -192,6 +211,7 @@ __all__ = [
     "build_csr",
     "featurize_many",
     "featurize_one",
+    "golden_fingerprint",
     "on_bits",
     "project",
 ]

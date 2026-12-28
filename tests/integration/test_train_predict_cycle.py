@@ -8,6 +8,7 @@ and append.
 from __future__ import annotations
 
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -201,12 +202,20 @@ def test_training_produces_a_complete_bundle(trained):
     assert record["featurizer"]["golden_fingerprint"]
     # The cross-validation score must be marked as what it is.
     assert record["cross_validation"]["cv_score_biased"] is True
+    assert record["cross_validation"]["pooled_oof_method"] == "raw"
+    expected = [b.best_iteration or b.num_trees() for b in model.boosters]
+    assert record["model"]["num_boost_rounds"] == expected
+    assert record["model"]["num_boost_round"] == max(expected)
+    assert record["model"]["num_boost_round_aggregation"] == "max"
+    assert record["model"]["params_fold"] == 0
     # The held-out metric must carry its uncertainty.
     primary = record["metrics"]["primary"]
     assert primary["ci_low"] <= primary["value"] <= primary["ci_high"]
 
 
 def test_the_bundle_verifies_and_reloads_identically(trained):
+    from admetus.chem.featurizer import featurize_many
+
     _, model, path = trained
     ok, problems = bundle_load.verify(path)
     assert ok, problems
@@ -216,11 +225,36 @@ def test_the_bundle_verifies_and_reloads_identically(trained):
     assert loaded.n_boosters == model.n_boosters
     assert loaded.basis.n_cols == model.basis.n_cols
     assert loaded.spec.spec_sha256 == model.spec.spec_sha256
+    probe = featurize_many(["CCO", "CCN", "CCCl"], model.spec).matrix
+    for actual, original, rounds in zip(loaded.boosters, model.boosters, model.fold_rounds, strict=True):
+        assert actual.num_trees() == rounds
+        np.testing.assert_allclose(actual.predict(probe), original.predict(probe, num_iteration=rounds))
+
+
+def test_train_only_skips_a_bundle_whose_golden_fingerprint_matches(trained_under_a_registry_key, tmp_path):
+    from click.testing import CliRunner
+
+    from admetus.cli.main import cli
+
+    models = tmp_path / "models"
+    shutil.copytree(trained_under_a_registry_key / "dili", models / "dili")
+    args = ["train", "--endpoint", "dili", "--models-dir", str(models), "--data-dir", str(tmp_path), "--json"]
+    valid = CliRunner().invoke(cli, args)
+    assert valid.exit_code == 0, valid.output
+    assert json.loads(valid.stdout)["skipped"] == ["dili"]
+
+    record = models / "dili" / "bundle.json"
+    meta = json.loads(record.read_text())
+    meta["featurizer"]["golden_fingerprint"] = "deadbeef"
+    record.write_text(json.dumps(meta))
+    # The empty data directory exposes the attempted retraining without another fit.
+    stale = CliRunner().invoke(cli, args)
+    assert stale.exit_code == 2, stale.output
+    assert json.loads(stale.stdout)["skipped"] == []
+    assert "dataset file is missing" in json.loads(stale.stdout)["failed"][0]["error"]
 
 
 def test_a_bundle_from_a_different_column_space_is_refused(trained, tmp_path):
-    import shutil
-
     _, _, path = trained
     copy = tmp_path / "tampered"
     shutil.copytree(path, copy)

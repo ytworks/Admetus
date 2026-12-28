@@ -6,10 +6,8 @@ Two details decide whether a number is comparable with anything published:
 the trapezoidal area under an interpolated precision-recall curve. On an
 imbalanced set the two differ materially, and the benchmark uses the former.
 
-**Metrics are computed on the published scale.** Several endpoints are trained in
-log space; computing mean absolute error there would produce a number that looks
-like a world record and means nothing. Predictions are inverse-transformed before
-scoring, always.
+**Metrics are computed on the published scale.** Labels and predictions must
+reach the scoring functions in the units the dataset uses.
 """
 
 from __future__ import annotations
@@ -249,8 +247,8 @@ def bootstrap(
 ) -> Interval:
     """Bootstrap a confidence interval for one metric.
 
-    Resamples that end up with a single class are skipped, since a ranking metric
-    is undefined on them.
+    Ranking metrics require both classes. Brier remains defined with one class.
+    Discard undefined estimates, such as a constant Spearman resample.
     """
     y_true = np.asarray(y_true, float)
     y_pred = np.asarray(y_pred, float)
@@ -261,15 +259,17 @@ def bootstrap(
 
     rng = np.random.default_rng(seed)
     values: list[float] = []
-    classification = metric in ("auroc", "auprc", "brier")
+    needs_both_classes = metric in ("auroc", "auprc")
     for _ in range(n_resamples):
         pick = rng.integers(0, n, size=n)
-        if classification and np.unique(y_true[pick]).size < 2:
+        if needs_both_classes and np.unique(y_true[pick]).size < 2:
             continue
         try:
-            values.append(compute(metric, y_true[pick], y_pred[pick]))
+            value = compute(metric, y_true[pick], y_pred[pick])
         except ValueError:  # pragma: no cover - degenerate resample
             continue
+        if np.isfinite(value):
+            values.append(value)
     if not values:  # pragma: no cover - only for pathological inputs
         return Interval(point, float("nan"), float("nan"), n, level)
 

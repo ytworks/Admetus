@@ -15,13 +15,9 @@ This follows the reference implementation's arrangement:
 The ensemble is the fold models themselves, averaged, with their spread reported
 beside the prediction -- not a refit at a pooled round count.
 
-The pooled out-of-fold score is recorded because it is what selected the model, and
-it is recorded as biased for that reason alone. It is not reliably optimistic: each
-member early-stopped on the rows it predicts within cross-validation, which pushes
-it up, but it is one booster per row where the shipped prediction is the mean of all
-of them, which pushes it down harder. Measured on the 29 shipped bundles it is the
-more favourable of the two at 6 endpoints and the less favourable at 23. Either way
-it selects and never reports; the held-out 20% does.
+The pooled out-of-fold score is a biased diagnostic. Each member early-stopped
+on the rows it predicts within cross-validation. Reported performance comes
+from the ensemble's predictions on the held-out sample.
 
 Nothing is fitted on top of the ensemble. No label transform, no column basis, no
 probability calibration, no decision threshold, no applicability-domain flag and no
@@ -40,7 +36,7 @@ from typing import Any
 import numpy as np
 from scipy import sparse
 
-from admetus.chem.featurizer import featurize_many
+from admetus.chem.featurizer import featurize_many, golden_fingerprint
 from admetus.chem.spec import FeaturizerSpec
 from admetus.data import splits
 from admetus.data.loader import Dataset
@@ -59,7 +55,7 @@ class TrainedModel:
     spec: FeaturizerSpec
     basis: prune.ColumnBasis
     boosters: list[Any]
-    rounds: int
+    fold_rounds: tuple[int, ...]
     params: dict[str, Any]
     transform: transforms.Transform
     test_metrics: dict[str, Any]
@@ -69,6 +65,11 @@ class TrainedModel:
     @property
     def n_boosters(self) -> int:
         return len(self.boosters)
+
+    @property
+    def rounds(self) -> int:
+        """Maximum across folds, retained for readers of older bundle summaries."""
+        return max(self.fold_rounds)
 
 
 def _predict_ensemble(boosters: list[Any], matrix: sparse.csr_matrix) -> tuple[np.ndarray, np.ndarray]:
@@ -199,35 +200,41 @@ def train_endpoint(
             "%s: tuning %d fold(s) separately, %d train rows, %d columns (budget %ss each)",
             endpoint.key, len(fold_sets), train_rows.size, basis.n_cols, time_budget,
         )
-        # A study is named after the settings its trials depend on, the fold signature
-        # among them, so correcting that signature renamed every study. An
-        # interrupted run resumed after the upgrade finds its own trials on disk
-        # under a name it no longer computes; they are not adopted, because the old
-        # name cannot establish which partition it measured. Say so once, rather than
-        # letting a resumed run look as though it had lost its history silently.
-        def study_for(index: int, row_ids: Any) -> str:
+        # After featurization failures, matrix rows no longer index dataset.smiles.
+        # Use only training rows on both the random and the published split.
+        row_ids = featurized.positions[train_rows]
+        identity = {
+            "dataset_sha256": tuning.training_sha256((dataset.smiles[i] for i in row_ids), y_train),
+            "spec_sha256": spec.spec_sha256,
+            "golden_fingerprint": golden_fingerprint(spec),
+        }
+
+        def study_for(index: int, signature: str, **digests: str) -> str:
             return tuning.study_name(
                 endpoint.key, spec.feature_set, basis.n_cols, len(fold_sets), params,
-                seed=seed,
-                fold_signature=f"{splits.fold_signature(fold_sets, row_ids)}-{index}",
+                seed=seed, fold_signature=f"{signature}-{index}", **digests,
             )
 
+        signature = splits.fold_signature(fold_sets, row_ids)
+        studies = [study_for(i, signature, **identity) for i in range(len(fold_sets))]
+        # Prior releases used either post-featurization indices or just fold
+        # positions. Neither proves what data or feature space a trial saw.
+        previous = {splits.fold_signature(fold_sets, train_rows), splits.fold_signature(fold_sets)}
         storage = tuning.study_path(models_dir, endpoint.key) if models_dir else None
         stranded = tuning.unreachable_trials(
             storage,
-            current=[study_for(i, train_rows) for i in range(len(fold_sets))],
-            superseded=[study_for(i, None) for i in range(len(fold_sets))],
+            current=studies,
+            superseded=[study_for(i, old) for old in previous for i in range(len(fold_sets))],
         )
         if stranded:
             log.warning(
-                "%s: %d trial(s) in this endpoint's study database were tuned under the "
-                "previous fold-signature scheme and cannot be shown to belong to these "
-                "folds, so they are not resumed. This run tunes from zero, once.",
+                "%s: %d legacy trial(s) lack a verified training-data and feature-space "
+                "identity. Leaving them intact and starting new studies.",
                 endpoint.key, stranded,
             )
 
         for index, fold in enumerate(fold_sets):
-            study = study_for(index, train_rows)
+            study = studies[index]
             tuned = tuning.tune_fold(
                 x_train[fold.train], y_train[fold.train],
                 x_train[fold.test], y_train[fold.test],
@@ -254,12 +261,13 @@ def train_endpoint(
                     used_early_stopping=True,
                 )
             )
-            per_fold.append(tuned.to_dict())
+            per_fold.append({**tuned.to_dict(), "best_iteration": best_iteration})
         merged = per_fold[0]["best_params"]
         tune_record = {
             "tuner": per_fold[0]["tuner"],
             "per_fold": per_fold,
             "best_params": merged,
+            "best_params_fold": 0,
             "cv_score_biased": True,
             "n_trials": sum(r["n_trials"] for r in per_fold),
             "sampler_seed": seed,
@@ -281,21 +289,13 @@ def train_endpoint(
         ]
 
     boosters = [f.booster for f in final]
-    rounds = max((f.best_iteration for f in final), default=0)
+    fold_rounds = tuple(f.best_iteration for f in final)
     log.info(
         "%s: %d booster(s), early-stopped at %s rounds",
-        endpoint.key, len(boosters), [f.best_iteration for f in final],
+        endpoint.key, len(boosters), fold_rounds,
     )
 
     pooled = objectives.pool(final, x_train.shape[0], endpoint.task, endpoint.metric, y_train)
-    oof = pooled.prediction
-    oof_spread = np.zeros_like(oof)
-    for fit in final:
-        others = [b for b in boosters if b is not fit.booster]
-        if others:
-            stacked = np.column_stack([b.predict(x_train[fit.valid_rows]) for b in others])
-            oof_spread[fit.valid_rows] = stacked.std(axis=1)
-
 
     # --- the one look at the held-out set ----------------------------------
     x_test = matrix[test_rows]
@@ -323,15 +323,14 @@ def train_endpoint(
     test_metrics["low_confidence"] = endpoint.low_confidence(len(dataset))
 
     cv_record = dict(tune_record)
-    # Scored on the production ensemble's own out-of-fold predictions, so it is
-    # comparable across runs that differ in feature set or parameters. Biased by
-    # construction -- the folds chose the model -- and flagged as such by
-    # ``cv_score_biased``. It selects; it never reports.
+    # Older regression bundles centred predictions on each fold's true label
+    # mean. Mark raw pooling so summaries can exclude those old diagnostics.
+    cv_record["pooled_oof_method"] = objectives.POOLED_OOF_METHOD
     cv_record["pooled_oof_score"] = objectives.score(pooled, y_train, endpoint.metric)
     cv_record["pooled_oof_n"] = pooled.n_covered
     cv_record["fold_diagnostics"] = objectives.fold_diagnostics(pooled)
     cv_record["fold_report"] = splits.fold_report(fold_sets, y_train, endpoint.task)
-    cv_record["deployment_rounds"] = rounds
+    cv_record["deployment_rounds"] = max(fold_rounds)
     cv_record["n_folds"] = len(fold_sets)
     cv_record["n_columns_into_tuner"] = basis.n_cols
 
@@ -359,7 +358,7 @@ def train_endpoint(
         spec=spec,
         basis=basis,
         boosters=boosters,
-        rounds=rounds,
+        fold_rounds=fold_rounds,
         params=merged,
         transform=transform,
         test_metrics=test_metrics,

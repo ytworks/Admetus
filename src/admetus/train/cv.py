@@ -1,23 +1,7 @@
-"""Fitting one cross-validation fold.
+"""Fit one cross-validation fold and predict its validation rows.
 
-The subtlety this module exists for: if a fold's validation rows both stop the
-boosting and score the trial, the resulting score is a maximum over hundreds of
-correlated checkpoints rather than an estimate, and the hyperparameter search
-starts preferring configurations whose validation curve happens to spike. That
-favours exactly the settings that overfit -- high learning rate, many leaves, few
-rows per leaf.
-
-So the two jobs are separated:
-
-* With at least ~1,000 training rows in the fold, 12% of the **fold's own training
-  rows** become an early-stopping watchlist, and the fold's validation rows are
-  used only for scoring. No extra model is fitted.
-* Below that, a watchlist would be a few dozen rows and worse than useless, so
-  early stopping is switched off entirely and the number of rounds becomes an
-  ordinary search dimension instead.
-
-Deployed models are refitted at a fixed round count, so no model that ships was
-stopped using data it was later scored on, and all folds end up the same size.
+Each deployed member stops on its own validation set and retains its own
+iteration count. Validation metrics are therefore biased diagnostics.
 """
 
 from __future__ import annotations
@@ -124,18 +108,14 @@ def fit_fold(
         fold: Which rows train and which are held out.
         params: LightGBM parameters, already including the objective.
         num_boost_round: Fixed round count. When ``None``, early stopping decides.
-        seed: Seed for the watchlist split, when one is carved.
+        seed: Retained for compatibility. The booster seed is set in params.
         stop_on_fold: Early-stop on the fold's **own** validation rows, which is
             what the reference implementation does: each ensemble member stops on
             the rows it is then asked to predict. That makes this fold's prediction
             optimistic *as an estimate of that member's own accuracy*, so the number
             that gets reported comes from the 20% holdout and never from here. It
             does not follow that the pooled out-of-fold score exceeds the held-out
-            one: that compares a single booster per row with the mean of all of
-            them, and on the shipped bundles out-of-fold is the lower of the two at
-            23 of 29 endpoints. The alternative -- carving an inner watchlist from
-            the fold's training rows -- keeps the fold prediction honest but is not
-            the arrangement that was asked for.
+            one. That compares one booster per row with the mean of the ensemble.
 
     Returns:
         The fitted fold.

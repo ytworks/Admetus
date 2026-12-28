@@ -12,13 +12,19 @@ genuinely trained bundle is covered in the integration tests.
 from __future__ import annotations
 
 import json
+import shutil
 import tarfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from admetus.bundle import manifest as mf
-from admetus.errors import ModelError, NetworkError
+from admetus.bundle import save as bundle_save
+from admetus.bundle.load import available, load, verify
+from admetus.data.download import sha256_file
+from admetus.errors import ModelError, NetworkError, SpecMismatchError
 
 
 def _real_booster(n_features: int) -> str:
@@ -181,6 +187,20 @@ def test_an_already_installed_bundle_is_left_alone(tmp_path):
     assert again == [{"endpoint": "dili", "installed": False, "reason": "already present"}]
 
 
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_an_endpoint_symlink_cannot_select_or_replace_its_neighbor(tmp_path, overwrite):
+    models = tmp_path / "models"
+    sibling = make_bundle(models, "herg")
+    (models / "dili").symlink_to(sibling, target_is_directory=True)
+    original = (sibling / "bundle.json").read_bytes()
+    manifest = {"bundles": [{"endpoint": "dili", "archive": "dili.tar.gz"}]}
+    results = mf.install(manifest, str(tmp_path), models, tmp_path / "cache", overwrite=overwrite)
+    assert results[0]["ok"] is False
+    assert "symbolic link" in results[0]["reason"]
+    assert (models / "dili").is_symlink()
+    assert (sibling / "bundle.json").read_bytes() == original
+
+
 def test_an_archive_whose_digest_disagrees_is_not_unpacked(tmp_path):
     models = tmp_path / "models"
     make_bundle(models)
@@ -205,8 +225,6 @@ def test_an_archive_member_outside_the_bundle_is_refused(tmp_path):
         payload = tmp_path / "payload"
         payload.write_text("x", encoding="utf-8")
         tar.add(payload, arcname="../escaped.txt")
-
-    from admetus.data.download import sha256_file
 
     manifest = {
         "manifest_version": 1, "n_bundles": 1,
@@ -379,6 +397,176 @@ def test_a_fold_of_the_wrong_width_is_caught_though_it_loads(tmp_path):
         mf.build(models, tmp_path / "dist")
 
 
+def test_direct_load_checks_the_width_of_every_fold(tmp_path):
+    directory = make_bundle(tmp_path, n_boosters=2)
+    (directory / "fold_1.txt").write_text(_real_booster(7), encoding="utf-8")
+    with pytest.raises(SpecMismatchError, match=r"fold_1.txt expects 7 .*basis has 4"):
+        load(str(directory))
+
+
+def test_malformed_endpoint_is_a_model_error_and_other_bundles_still_appear(tmp_path):
+    from click.testing import CliRunner
+
+    from admetus.cli.main import cli
+    from admetus.errors import EXIT_NO_MODEL
+
+    directory = make_bundle(tmp_path, key="dili")
+    make_bundle(tmp_path, key="hia")
+    record = directory / "bundle.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "endpoint": ["dili"]}))
+    ok, problems = verify(directory)
+    assert not ok and any("endpoint" in message for message in problems)
+    with pytest.raises(ModelError, match="endpoint"):
+        load(str(directory))
+    args = ["models", "list", "--models-dir", str(tmp_path), "--verify"]
+    result = CliRunner().invoke(cli, [*args, "--json"])
+    assert result.exit_code == EXIT_NO_MODEL
+    report = json.loads(result.stdout)
+    assert not report["ok"] and report["n_problems"] == 1
+    assert [(m["endpoint"], m["verified"]) for m in report["models"]] == [("dili", False), ("hia", True)]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == EXIT_NO_MODEL and "PROBLEM" in result.stdout and "hia" in result.stdout
+
+
+@pytest.mark.parametrize("model", [None, [], {}, *({"n_boosters": n} for n in [True, False, 0, -1, 1.5, "1"])])
+def test_the_model_record_requires_a_positive_integer_booster_count(tmp_path, model):
+    directory = make_bundle(tmp_path, n_boosters=0)
+    record = directory / "bundle.json"
+    meta = json.loads(record.read_text())
+    meta["model"] = model
+    record.write_text(json.dumps(meta), encoding="utf-8")
+    ok, problems = verify(directory)
+    assert not ok and any("model" in message for message in problems)
+    with pytest.raises(ModelError, match="model"):
+        load(str(directory))
+
+
+@pytest.mark.parametrize("damaged", ["truncated", "parser"])
+def test_direct_prediction_reports_a_damaged_booster_as_a_model_error(tmp_path, monkeypatch, damaged):
+    from click.testing import CliRunner
+
+    from admetus._compat import load_lightgbm
+    from admetus.cli.main import cli
+    from admetus.errors import EXIT_NO_MODEL
+
+    directory = make_bundle(tmp_path)
+    lgb = load_lightgbm()
+    if damaged == "truncated":
+        (directory / "fold_0.txt").write_text("tree\n", encoding="utf-8")
+
+    def fail_load(**kwargs):
+        if damaged == "truncated":
+            pytest.fail("the structural check should refuse a truncated file before parsing")
+        raise lgb.basic.LightGBMError("simulated parser error")
+
+    monkeypatch.setattr(lgb, "Booster", fail_load)
+    result = CliRunner().invoke(
+        cli, ["predict", "--endpoint", "dili", "--models-dir", str(tmp_path), "--smiles", "CCO", "--json"]
+    )
+    assert result.exit_code == EXIT_NO_MODEL, result.output
+    error = json.loads(result.stdout)["error"]
+    assert "fold_0.txt" in error
+    assert ("cut short" if damaged == "truncated" else "simulated parser error") in error
+
+
+def test_verification_requires_the_fingerprint_it_was_asked_to_check(tmp_path):
+    directory = make_bundle(tmp_path)
+    record = directory / "bundle.json"
+    meta = json.loads(record.read_text())
+    del meta["featurizer"]["golden_fingerprint"]
+    record.write_text(json.dumps(meta), encoding="utf-8")
+    ok, problems = verify(directory, check_boosters=False)
+    assert not ok and any("golden_fingerprint" in message for message in problems)
+    assert verify(directory, check_fingerprint=False, check_boosters=False) == (True, [])
+
+
+@pytest.mark.parametrize("damage", ["non-zip", "truncated", "missing-key", "bad-indices"])
+def test_damaged_columns_are_a_verification_problem(tmp_path, damage):
+    directory = make_bundle(tmp_path)
+    columns = directory / "columns.npz"
+    if damage == "non-zip":
+        columns.write_bytes(b"broken")
+    elif damage == "truncated":
+        columns.write_bytes(columns.read_bytes()[:64])
+    elif damage == "missing-key":
+        np.savez(columns, other=np.arange(4))
+    else:
+        np.savez(columns, kept_indices=np.asarray([[1, 5], [9, 17]]))
+    ok, problems = verify(directory)
+    assert not ok and any("columns.npz" in message for message in problems)
+    with pytest.raises(SpecMismatchError, match="columns.npz"):
+        load(str(directory))
+
+
+def test_a_broken_tar_with_a_matching_digest_leaves_no_staging_directory(tmp_path):
+    archive = tmp_path / "dili.tar.gz"
+    archive.write_bytes(b"not a tar archive")
+    manifest = {"bundles": [
+        {"endpoint": "dili", "archive": archive.name, "archive_sha256": sha256_file(archive)}
+    ]}
+    models = tmp_path / "models"
+    results = mf.install(manifest, str(tmp_path), models, tmp_path / "cache")
+    assert results[0]["ok"] is False
+    assert "cannot unpack" in results[0]["reason"]
+    assert not list(models.iterdir())
+
+
+def _fail_promotion(monkeypatch, target):
+    replace = Path.replace
+
+    def fail_staging(source, destination):
+        if destination == target and source.parent != target.parent:
+            assert not target.exists()
+            assert available(target.parent) == []  # The backup is never a candidate model.
+            raise OSError("simulated promotion failure")
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_staging)
+
+
+def test_install_restores_a_working_bundle_if_promotion_fails(tmp_path, monkeypatch):
+    make_bundle(tmp_path / "models")
+    dist = tmp_path / "dist"
+    manifest = mf.build(tmp_path / "models", dist)
+    installed = tmp_path / "installed"
+    target = make_bundle(installed)
+    (target / "original").touch()
+    _fail_promotion(monkeypatch, target)
+    results = mf.install(manifest, str(dist), installed, tmp_path / "cache", overwrite=True)
+    assert results[0]["ok"] is False
+    assert "simulated promotion failure" in results[0]["reason"]
+    assert (target / "original").is_file()
+    assert list(installed.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_save_restores_the_old_bundle_even_after_an_interrupted_rename(tmp_path, monkeypatch, interrupted):
+    models = tmp_path / "models"
+    target = make_bundle(models)
+    original = make_bundle(tmp_path / "incoming")
+    if interrupted:
+        target.replace(models / ".dili.backup")
+    _fail_promotion(monkeypatch, target)
+    model = SimpleNamespace(endpoint=SimpleNamespace(key="dili"))
+    monkeypatch.setattr(
+        bundle_save, "_write_bundle", lambda m, path: shutil.copytree(original, path, dirs_exist_ok=True)
+    )
+    with pytest.raises(ModelError, match="simulated promotion failure"):
+        bundle_save.save(model, models)
+    assert (target / "bundle.json").is_file()
+    assert list(models.iterdir()) == [target]
+
+
+def test_save_refuses_incomplete_output_before_moving_the_old_directory(tmp_path, monkeypatch):
+    target = make_bundle(tmp_path)
+    model = SimpleNamespace(endpoint=SimpleNamespace(key="dili"))
+    monkeypatch.setattr(bundle_save, "_write_bundle", lambda m, path: (path / "fold_0.txt").touch())
+    with pytest.raises(ModelError, match="refusing to save"):
+        bundle_save.save(model, tmp_path)
+    assert (target / "bundle.json").is_file()
+    assert list(tmp_path.iterdir()) == [target]
+
+
 def test_the_tuning_store_cannot_be_named_as_an_endpoint(tmp_path):
     """`studies` is a well-shaped key and a directory this project owns."""
     import json as _json
@@ -408,8 +596,6 @@ def test_an_archive_whose_bundle_is_for_another_endpoint_is_refused(tmp_path):
     import gzip
     import io
     import json as _json
-
-    from admetus.data.download import sha256_file
 
     models = tmp_path / "models"
     directory = make_bundle(models, key="dili")
@@ -457,7 +643,7 @@ def test_a_bundle_recording_retired_post_processing_is_refused(tmp_path):
     """
     import json as _json
 
-    from admetus.bundle.load import retired_post_processing, verify
+    from admetus.bundle.load import retired_post_processing
 
     models = tmp_path / "models"
     directory = make_bundle(models)

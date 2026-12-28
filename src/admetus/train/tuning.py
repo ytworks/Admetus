@@ -1,10 +1,7 @@
 """Automatic hyperparameter tuning.
 
-Tuning is delegated to Optuna's stepwise LightGBM tuner, in its
-cross-validation form. The CV variant matters: it accepts our own folds, so the
-folds this project cuts go straight in and the tuner optimizes a
-cross-validation score rather than tuning each fold independently against its
-own validation rows.
+Optuna's stepwise LightGBM tuner runs once per fold on that fold's validation
+rows. Its best booster is the corresponding member of the deployed ensemble.
 
 Imported as ``optuna_integration.lightgbm``. The older
 ``optuna.integration.lightgbm`` alias still resolves but emits a
@@ -18,24 +15,21 @@ project turns matching deprecation warnings into errors.
 
 Two consequences are real and measured, not inferred:
 
-1. ``feature_fraction`` is drawn from a fixed ``linspace(0.4, 1.0, 7)``. On an
-   89,852-column binary matrix at a density around 2e-3 that floor is far too
-   high -- a probe picked 1.0 -- so the prevalence-based column pruning in
-   :mod:`admetus.train.prune` is load-bearing. Whatever width reaches the tuner
-   has to be a width where 0.4 is a sensible floor, and the post-pruning width is
-   recorded per endpoint.
+1. The tuner's ``feature_fraction`` grid starts at 0.4. Every column reaches
+   the tuner, so even the smallest fraction samples 40% of the full space.
 2. The tuner sets ``feature_pre_filter`` to ``False`` itself, because it varies
    ``min_child_samples``. LightGBM's own rare-column guard is therefore not
-   available here, which leaves our explicit pruning as the only thing doing that
-   job.
+   available here. The reference pipeline does no explicit pruning.
 
-What we still set by rule, outside the tuner: the learning rate, the metric
-aligned to the endpoint's official one, the regression objective, the class
-weight, and the determinism flags. The tuner cannot search any of them.
+The objective, training metric and determinism flags come from the fixed
+parameters in :mod:`admetus.train.cv`.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,14 +43,13 @@ log = get_logger("train.tuning")
 #: Metrics where the tuner should maximize.
 MAXIMIZE_METRICS = frozenset({"auc", "average_precision", "ndcg", "map"})
 
-#: Upper bound on boosting rounds inside the tuner. Early stopping decides the
-#: actual count; the production ensemble is refitted at a fixed count afterwards.
+#: Upper bound on boosting rounds. Early stopping decides each fold's count.
 TUNER_MAX_ROUNDS = 1_000
 
 #: Rounds without improvement before the tuner stops a trial.
 TUNER_EARLY_STOPPING = 50
 
-#: Default wall-clock cap per endpoint. The tuner's trial count is effectively
+#: Default wall-clock cap per fold. The tuner's trial count is effectively
 #: fixed at 65-68, so a budget is the only way to bound 29 endpoints: a probe at
 #: 600 rows and full width spent over a minute on one run, and real endpoints
 #: reach 13,445 rows.
@@ -69,14 +62,11 @@ class TuneResult:
 
     Attributes:
         params: The tuner's best parameters, merged over the fixed ones.
-        score: The tuner's best cross-validation score.
+        score: The fold's validation score.
         n_trials: Trials completed in the study.
         seed: Sampler seed, recorded so the run is reproducible.
         time_budget: Wall-clock cap applied, if any.
-        boosters: Per-fold boosters from the best trial, used only to pick the
-            production round count. Not shipped: the ensemble is refitted. Empty when
-            the tuner could not recover them, which the caller must notice rather
-            than quietly accept a default.
+        boosters: The fitted member of the ensemble for this fold.
         tuned_keys: Which parameters the tuner chose, as opposed to our rules.
     """
 
@@ -139,17 +129,9 @@ def booster_dir(models_dir: Path, study: str) -> Path:
 def unreachable_trials(storage: Path | None, current: list[str], superseded: list[str]) -> int:
     """Count trials sitting in studies this run will not resume.
 
-    A study is named after the settings that decide whether its trials still apply,
-    and the fold signature is one of them. Correcting that signature to hash dataset
-    row identities rather than positions into the training array therefore renamed
-    every study: an interrupted run, resumed after upgrading, finds its own trials on
-    disk under a name it no longer computes and starts again from zero.
-
-    They are not migrated. The old name cannot establish which partition it measured
-    -- that is the defect it had -- so adopting its trials would mean extending a
-    search against folds that may not be the folds in front of us. The cost is
-    reported instead, once, so an operator knows why a resumed run is tuning from
-    scratch and can decide whether to wait.
+    Earlier names cannot establish which data and feature space a trial
+    measured. Report their cost once, before any new study exists. Leave the
+    legacy studies in place without adopting their trials.
 
     Returns 0 on any storage this cannot read: this is bookkeeping, and it must never
     be the reason a training run fails.
@@ -185,6 +167,13 @@ def study_path(models_dir: Path, key: str) -> Path:
     return Path(models_dir) / STUDIES_DIR / f"{key}.sqlite"
 
 
+def training_sha256(smiles: Iterable[str], labels: Iterable[float]) -> str:
+    """Digest the ordered training rows, independent of paths and file formats."""
+    rows = [(text, float(y)) for text, y in zip(smiles, labels, strict=True)]
+    encoded = json.dumps(rows, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def study_name(
     key: str,
     feature_set: str,
@@ -193,6 +182,10 @@ def study_name(
     params: dict[str, Any],
     seed: int = 0,
     fold_signature: str = "",
+    *,
+    dataset_sha256: str = "",
+    spec_sha256: str = "",
+    golden_fingerprint: str = "",
 ) -> str:
     """Name a study after the settings that decide whether its trials still apply.
 
@@ -205,10 +198,11 @@ def study_name(
     was wrong in a way that falsified the record: ``--seed 73`` resumed the seed-0
     study, reported ``sampler_seed: 73`` in the bundle, and shipped parameters that
     still carried seed 0. A study is now per seed, and ``fold_signature`` pins the
-    actual partition so a study is never extended against different folds.
+    actual partition. The training digest pins the ordered SMILES and labels,
+    the spec pins the configuration, and the golden fingerprint catches RDKit
+    changes under the same configuration. Omitting all three recovers the legacy
+    name only for counting superseded trials.
     """
-    import hashlib
-
     signature = "|".join(
         str(x) for x in (
             feature_set,
@@ -222,7 +216,11 @@ def study_name(
             fold_signature,
         )
     )
-    digest = hashlib.blake2b(signature.encode(), digest_size=5).hexdigest()
+    if dataset_sha256 or spec_sha256 or golden_fingerprint:
+        signature = "|".join((signature, dataset_sha256, spec_sha256, golden_fingerprint))
+        digest = hashlib.blake2b(signature.encode(), digest_size=16).hexdigest()
+    else:
+        digest = hashlib.blake2b(signature.encode(), digest_size=5).hexdigest()
     return f"admetus-{key}-{digest}"
 
 
@@ -507,4 +505,5 @@ __all__ = [
     "fixed_params",
     "study_name",
     "study_path",
+    "training_sha256",
 ]
