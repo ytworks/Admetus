@@ -1,27 +1,8 @@
-"""Choosing which feature columns to keep.
+"""Represent and apply a model's feature columns.
 
-The full space is 89,852 columns and the datasets hold between 276 and 13,445
-rows, so most columns carry nothing. Two reasons to drop them deliberately rather
-than leave it to the model:
-
-**Rare columns invite spurious splits.** A binary column set in exactly five
-molecules separates them perfectly, on a balanced label, with probability
-2 x 0.5^5 = 6.25%. With thousands of such columns, hundreds will look like
-perfect five-sample rules.
-
-**The threshold has to scale with the dataset.** A fixed count of five means
-"present in 1.8% of molecules" at n=276 and "present in 0.04%" at n=13,445. The
-band is therefore expressed as a prevalence, and it is two-sided: a column set in
-99% of molecules is as uninformative as one set in 1%.
-
-Selection uses the feature matrix only, never the labels, so it cannot leak label
-information into the estimate. A label-aware filter such as mutual information
-would, severely, at this ratio of columns to rows.
-
-Columns are addressed through a **basis**: the retained raw column indices, plus
-an ``int32`` map from every raw column to its position in the pruned space with
-``-1`` for dropped columns. A basis is fitted per endpoint, on its training rows
-only, and stored with the model.
+The reference pipeline uses the identity basis and ships all columns. A
+retained-column list also supports narrower bases stored with a model. The
+indices define the order in which the booster must see the features.
 """
 
 from __future__ import annotations

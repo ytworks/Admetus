@@ -94,7 +94,7 @@ def train_command(
         for endpoint in selected:
             target = models / endpoint.key
             if not force and target.is_dir():
-                ok, _ = verify(target, check_fingerprint=False)
+                ok, _ = verify(target, check_fingerprint=True)
                 if ok:
                     skipped.append(endpoint.key)
                     log.info("%s: a valid bundle exists; use --force to retrain", endpoint.key)

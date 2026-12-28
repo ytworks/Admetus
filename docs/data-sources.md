@@ -34,42 +34,41 @@ provenance stays true. Taking a revised dataset is deliberate:
 
 ## Datasets
 
-The table lists the Harvard Dataverse file id each dataset is fetched by, and the
-row count after normalization. Normalized counts differ from the raw files
-because Admetus filters to one species where a dataset covers several, selects a
-single assay column from a wide file, and collapses duplicate structures.
+Row counts come from the registry after filtering by species or assay and
+excluding incomplete rows. Counts include duplicate structures and precede
+featurization. The registry test checks this table against the packaged data.
 
 | Endpoint | Dataset | Dataverse id | Task | Rows | Official group |
 |---|---|---|---|---|---|
-| `caco2` | Caco2_Wang | 4259569 | regression | 906 | yes |
-| `pampa` | PAMPA_NCATS | 6695858 | classification | 2,034 | - |
+| `caco2` | Caco2_Wang | 4259569 | regression | 910 | yes |
+| `pampa` | PAMPA_NCATS | 6695858 | classification | 2,035 | - |
 | `hia` | HIA_Hou | 4259591 | classification | 578 | yes |
-| `pgp` | Pgp_Broccatelli | 4259597 | classification | 1,212 | yes |
+| `pgp` | Pgp_Broccatelli | 4259597 | classification | 1,219 | yes |
 | `bioavailability` | Bioavailability_Ma | 4259567 | classification | 640 | yes |
 | `lipophilicity` | Lipophilicity_AstraZeneca | 4259595 | regression | 4,200 | yes |
 | `solubility` | Solubility_AqSolDB | 4259610 | regression | 9,982 | yes |
-| `bbb` | BBB_Martins | 4259566 | classification | 1,965 | yes |
+| `bbb` | BBB_Martins | 4259566 | classification | 2,039 | yes |
 | `ppbr` | PPBR_AZ | 6413140 | regression | 1,614 | yes |
-| `vdss` | VDss_Lombardo | 4267387 | regression | 1,111 | yes |
+| `vdss` | VDss_Lombardo | 4267387 | regression | 1,130 | yes |
 | `cyp2c9_veith` | CYP2C9_Veith | 4259577 | classification | 12,092 | yes |
 | `cyp2d6_veith` | CYP2D6_Veith | 4259580 | classification | 13,130 | yes |
 | `cyp3a4_veith` | CYP3A4_Veith | 4259582 | classification | 12,328 | yes |
 | `cyp1a2_veith` | CYP1A2_Veith | 4259573 | classification | 12,579 | - |
 | `cyp2c19_veith` | CYP2C19_Veith | 4259576 | classification | 12,665 | - |
-| `cyp2c9_substrate` | CYP2C9_Substrate_CarbonMangels | 4259584 | classification | 666 | yes |
-| `cyp2d6_substrate` | CYP2D6_Substrate_CarbonMangels | 4259578 | classification | 663 | yes |
-| `cyp3a4_substrate` | CYP3A4_Substrate_CarbonMangels | 4259581 | classification | 667 | yes |
-| `half_life` | Half_Life_Obach | 4266799 | regression | 665 | yes |
-| `clearance_hepatocyte` | Clearance_Hepatocyte_AZ | 4266187 | regression | 1,020 | yes |
+| `cyp2c9_substrate` | CYP2C9_Substrate_CarbonMangels | 4259584 | classification | 669 | yes |
+| `cyp2d6_substrate` | CYP2D6_Substrate_CarbonMangels | 4259578 | classification | 667 | yes |
+| `cyp3a4_substrate` | CYP3A4_Substrate_CarbonMangels | 4259581 | classification | 670 | yes |
+| `half_life` | Half_Life_Obach | 4266799 | regression | 667 | yes |
+| `clearance_hepatocyte` | Clearance_Hepatocyte_AZ | 4266187 | regression | 1,213 | yes |
 | `clearance_microsome` | Clearance_Microsome_AZ | 4266186 | regression | 1,102 | yes |
-| `ld50` | LD50_Zhu | 4267146 | regression | 7,342 | yes |
-| `herg` | hERG | 4259588 | classification | 645 | yes |
+| `ld50` | LD50_Zhu | 4267146 | regression | 7,385 | yes |
+| `herg` | hERG | 4259588 | classification | 655 | yes |
 | `herg_karim` | hERG_Karim | 6822246 | classification | 13,445 | - |
-| `ames` | AMES | 4259564 | classification | 7,255 | yes |
+| `ames` | AMES | 4259564 | classification | 7,278 | yes |
 | `dili` | DILI | 4259585 | classification | 475 | yes |
-| `carcinogens` | Carcinogens_Lagunin | 4259570 | classification | 276 | - |
+| `carcinogens` | Carcinogens_Lagunin | 4259570 | classification | 280 | - |
 | `skin_reaction` | Skin Reaction | 4259609 | classification | 404 | - |
-| `tox21_nr_ar` | Tox21 (NR-AR) | 4259612 | classification | 7,265 | - |
+| `tox21_nr_ar` | Tox21 | 4259612 | classification | 7,265 | - |
 
 Each is fetched from `https://dataverse.harvard.edu/api/access/datafile/<id>`.
 
@@ -79,7 +78,9 @@ Each is fetched from `https://dataverse.harvard.edu/api/access/datafile/<id>`.
 one of ours, and that is published separately from the datasets: one archive,
 `admet_group.zip`, Dataverse file id 4426004, 1.4 MB, holding `train_val.csv` and
 `test.csv` for each of the 22 endpoints of the official group. `admetus benchmark
-fetch` downloads and unpacks it.
+fetch` downloads and unpacks it. Keep the ZIP beside the extracted files.
+At load time, Admetus verifies the ZIP digest, then checks both CSV files
+against the corresponding archive members before parsing them.
 
 Its SHA-256 is pinned in `src/admetus/data/benchmark.py`, on the same terms as the
 datasets: the publisher provides no checksum, so this is trust on first use with
@@ -97,8 +98,12 @@ registry's `tdc_name` folded down; the mapping is asserted for all 22 in
 |---|---|
 | `ppbr` | The published file covers several species; only *Homo sapiens* rows are used |
 | `tox21_nr_ar` | The file is wide, one column per assay; the NR-AR column is selected and rows without that label dropped |
-| `solubility` | Salts are kept rather than reduced to their largest fragment, because the measured solubility belongs to the salt |
-| all | Duplicate structures are collapsed. Regression takes the group median; a classification group whose labels disagree is dropped, since a contradictory label teaches nothing |
+| all | Keep duplicate rows, including differing labels. Keep every fragment of salts and mixtures. |
+
+These rules describe training on the individual datasets. Official evaluation
+uses the published split files unchanged. In particular, the official `ppbr`
+split has no species column and contains measurements from several species.
+The human-only filter applies to the individual dataset.
 
 The exact counts before and after are recorded in each model's `bundle.json`
 under `provenance.dataset`, so what a model was trained on can be reconstructed.
@@ -110,7 +115,7 @@ under `provenance.dataset`, so what a model was trained on can be reconstructed.
   two predictions as independent evidence would be wrong.
 - **The five CYP inhibition panels** (`cyp1a2_veith`, `cyp2c9_veith`,
   `cyp2c19_veith`, `cyp2d6_veith`, `cyp3a4_veith`) derive from the same screening
-  library, so their compound sets, errors and domain flags are correlated.
+  library, so their compound sets overlap and their errors can be correlated.
 - **`tox21_nr_ar`** is the androgen receptor assay alone, not general toxicity.
   The other eleven assays in that file can be added as further registry entries
   without code changes.

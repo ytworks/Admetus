@@ -3,9 +3,27 @@
 Cross-session memory for Admetus: what exists, what is measured, what is not done,
 and what to pick up next. Read this first, then `CLAUDE.md`.
 
-Last updated: 2026-12-10. All of the below is on `main`, merged as `e8ede3d`.
-209 tests pass with `-m 'not slow'`, `ruff check .` is clean, the README pair check
-passes, and CI runs the whole suite on Ubuntu and macOS for Python 3.12 and 3.13.
+Last updated 2026-12-28. The fixes for issues #4–#11 and the offline comparison
+for #12 are in the working tree. The published `models-v0.1.0` bundles and the
+official report remain unchanged.
+
+## Changes since the model release
+
+- Prediction selects installed endpoints in registry order with `--all`. Empty
+  model lists exit 3 in both output modes. JSON headers are checked before inference.
+  Canonical counts span cache evictions and endpoint counts include repeated rows.
+- Training and installation verify staged bundles before moving the previous copy
+  aside. Promotion failure restores the old copy. Readers may see a brief gap.
+  Training checks the golden fingerprint before skipping a bundle. New studies
+  include the ordered training inputs, spec and golden fingerprint in their names.
+  Existing trials stay on disk. New bundles record per-fold boosting rounds.
+- Official splits require the pinned ZIP and matching extracted CSV files.
+  `complete_protocol` requires all official endpoints and all five seeds.
+- The model comparison finished all 255 runs. See `docs/benchmark.md` for the
+  protocol and `docs/training-comparison.md` for the paired scores. All four
+  PK tasks passed the log transform criteria, though RMSE rose on both clearance
+  tasks. Log loss passed on `bbb`, `herg` and `dili`. No duplicate grouping
+  passed. These findings are candidates for a later release.
 
 ## State
 
@@ -44,11 +62,10 @@ which is 240 seconds per fold.
   back into file order. `train_test_split` returns shuffled indices and `KFold` cuts
   contiguous blocks, so sorting them gave one fold 171 rows that were 100% positive;
   `binary_error` was minimal at iteration 1 and the model stopped there.
-- Out-of-fold against held-out, on the 29 shipped bundles: out-of-fold is the more
-  favourable of the two at **6** endpoints, not the 26 the earlier pipeline showed,
-  and the less favourable at 23, median absolute gap 0.028. It reads pessimistic more
-  often because it is one booster per row where the shipped prediction is the mean of
-  all three. The figure is generated, so it cannot go stale again.
+- The original regression OOF predictions were adjusted using the validation
+  labels. The historical cross-endpoint comparison has been withdrawn. New
+  bundles use raw predictions and mark them with `pooled_oof_method: raw`.
+  Regenerate the comparison after a full retrain. Held-out scores still stand.
 
 ## What was removed, and why
 
@@ -173,8 +190,8 @@ for contributing and citation. Four things in them were not true any more and ar
   basis -- so nothing compensates, and the limitation now says that.
 - The endpoint table promised 22 endpoints "marked official" and marked none. The seven
   outside the benchmark group now carry a dagger.
-- Requirements claimed about 3 GB of memory for a run over all endpoints. Measured, it
-  is 778 MiB; see below.
+- Requirements quoted a memory estimate. Measured parent and process-tree peaks
+  are now reported separately.
 
 Docker is now documented as a local build, because the `Publish image` workflow fires on
 a `v*` tag and the only tags are model releases, so no image has been published.
@@ -187,13 +204,10 @@ keeps its scaffold paragraph on purpose: it is the record of what was replaced a
 
 ## Prediction cost, measured
 
-`docs/benchmark.md` has the table. The short version: **memory is set by how many
-bundles are loaded, not by how many rows are predicted.** Three molecules over 29
-endpoints already costs 686 MiB, 9,982 molecules cost 778 MiB, and one endpoint costs
-234 MiB. The 9,982-molecule run is 13.4 s, 745 molecules per second end to end with 29
-predictions each. Two of those molecules fail to parse, and they are exactly the two
-rows that make `solubility` the one endpoint of the official table that is not
-leaderboard-comparable: both are in the published `test.csv`, neither in `train_val.csv`.
+`scripts/bench_predict.py` measures elapsed time and samples RSS for the parent and
+the process tree separately. The runs with 3 and 1,000 inputs used no workers.
+The 9,982-row AqSolDB run used eight workers. See `docs/benchmark.md` for timings
+and memory. Automatic selection counts distinct uncached input strings per chunk.
 
 ## What to pick up next
 

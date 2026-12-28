@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from admetus.data.registry import official_endpoints
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "merge_benchmark_reports.py"
 
 
@@ -43,6 +45,7 @@ def _report(tmp_path: Path, name: str, endpoints: list[str], *, budget: int = 60
         "seconds": 10.0,
         "results": [
             {"endpoint": key, "n_seeds": n_seeds, "mean": 0.9, "sd": 0.01,
+             "seeds": [{"seed": i + 1, "score": 0.9, "n_test": 50, "n_test_published": 50} for i in range(n_seeds)],
              "comparable_with_leaderboard": True}
             for key in endpoints
         ],
@@ -63,11 +66,44 @@ def test_shards_covering_different_endpoints_merge(merger, tmp_path):
     assert merged["n_endpoints"] == 3
     assert merged["n_comparable"] == 3
     assert merged["ok"] is True
-    assert merged["complete_protocol"] is True
+    assert merged["complete_protocol"] is False
     assert merged["merged_from"] == ["a.json", "b.json"]
     # The shards ran in parallel, so the sum is compute spent and the report says so.
     assert merged["seconds"] == 20.0
     assert "not the time taken" in merged["merged_note"]
+
+
+def test_complete_requires_every_registered_key_and_every_actual_seed(merger, tmp_path):
+    keys = [e.key for e in official_endpoints()]
+    reports = merger._load([_report(tmp_path, "a", keys[:10]), _report(tmp_path, "b", keys[10:])])
+    assert merger.merge(reports)["complete_protocol"] is True
+    row = reports[0]["results"][0]
+    row["endpoint"] = "pampa"
+    assert merger.merge(reports)["complete_protocol"] is False
+    row["endpoint"] = keys[0]
+    row["seeds"][-1]["seed"] = 1
+    assert merger.merge(reports)["complete_protocol"] is False
+    assert merger.merge(reports)["ok"] is False
+    assert merger.merge(reports)["n_comparable"] == len(keys) - 1
+
+
+def test_a_non_finite_seed_cannot_be_merged_as_a_success(merger, tmp_path):
+    path = _report(tmp_path, "a", ["dili"])
+    data = json.loads(path.read_text())
+    data["results"][0]["seeds"][2]["score"] = float("nan")
+    path.write_text(json.dumps(data))
+    result = merger.merge(merger._load([path]))
+    assert not result["ok"]
+    assert result["n_comparable"] == 0
+    assert json.dumps(result, allow_nan=False)
+
+
+def test_single_seed_request_can_succeed_without_completing_the_protocol(merger, tmp_path):
+    reports = merger._load([_report(tmp_path, "a", ["dili", "herg"], n_seeds=1)])
+    reports[0]["seeds"] = [1]
+    result = merger.merge(reports)
+    assert result["ok"] is True
+    assert result["complete_protocol"] is False
 
 
 def test_a_different_budget_between_shards_is_refused(merger, tmp_path):

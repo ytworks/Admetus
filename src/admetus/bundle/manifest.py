@@ -27,13 +27,14 @@ from __future__ import annotations
 import io
 import json
 import re
-import shutil
 import tarfile
+import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from admetus.bundle._replace import replace_bundle, stage_bundle
 from admetus.bundle.load import available, read_metadata, verify
 from admetus.bundle.save import BUNDLE_FILE
 from admetus.data.download import fetch, sha256_file
@@ -322,39 +323,40 @@ def _contained(path: Path, root: Path, what: str) -> Path:
     return resolved
 
 
-def _unpack(archive: Path, models_dir: Path, endpoint: str) -> Path:
-    """Unpack one archive to a staging directory beside the bundle it would replace.
+def _unpack(archive: Path, staging: Path, endpoint: str) -> None:
+    """Unpack one archive to a temporary directory owned by the installer.
 
     Member paths come off the network, so each one is checked before anything is
     written: every entry must be a regular file directly under ``<endpoint>/``.
-
-    The staging directory is returned rather than moved into place. Replacing a
-    working bundle before the incoming one has been verified loses the working copy
-    when the incoming one turns out not to load here, which is exactly when the old
-    one is most wanted.
     """
-    models_dir = Path(models_dir)
-    staging = models_dir / f".{endpoint}.incoming"
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
+    try:
+        with tarfile.open(archive, mode="r:gz") as tar:
+            for member in tar.getmembers():
+                path = Path(member.name)
+                if member.isdir():
+                    continue
+                if not member.isfile():
+                    raise NetworkError(f"{archive.name} holds {member.name!r}, which is not a regular file")
+                if path.is_absolute() or ".." in path.parts or len(path.parts) != 2 or path.parts[0] != endpoint:
+                    raise NetworkError(
+                        f"{archive.name} holds {member.name!r}, which is not a file of the "
+                        f"{endpoint!r} bundle"
+                    )
+                member.name = path.parts[1]
+                tar.extract(member, staging, filter="data")
+    except (tarfile.TarError, EOFError, zlib.error) as exc:
+        raise NetworkError(f"cannot unpack {archive.name}: {exc}") from exc
 
-    with tarfile.open(archive, mode="r:gz") as tar:
-        for member in tar.getmembers():
-            path = Path(member.name)
-            if member.isdir():
-                continue
-            if not member.isfile():
-                raise NetworkError(f"{archive.name} holds {member.name!r}, which is not a regular file")
-            if path.is_absolute() or ".." in path.parts or len(path.parts) != 2 or path.parts[0] != endpoint:
-                raise NetworkError(
-                    f"{archive.name} holds {member.name!r}, which is not a file of the "
-                    f"{endpoint!r} bundle"
-                )
-            member.name = path.parts[1]
-            tar.extract(member, staging, filter="data")
 
-    return staging
+def _candidate_problems(staging: Path, endpoint: str) -> list[str]:
+    """Load every staged booster and check that the candidate is for this endpoint."""
+    ok, problems = verify(staging, check_fingerprint=True)
+    if not ok:
+        return problems
+    key = (read_metadata(staging).get("endpoint") or {}).get("key")
+    if key != endpoint:
+        return [f"the archive's bundle is for {key!r}, not {endpoint!r}"]
+    return []
 
 
 def install(
@@ -404,7 +406,15 @@ def install(
 
     for entry in entries:
         endpoint = entry["endpoint"]
-        target = Path(_contained(Path(endpoint), models_dir, f"the bundle directory for {endpoint}"))
+        # The validated key is a single path component. Resolving the leaf could
+        # redirect either the "already present" check or replacement to another model.
+        target = models_dir.resolve() / endpoint
+        if target.is_symlink():
+            out.append({
+                "endpoint": endpoint, "installed": False, "ok": False,
+                "reason": f"refusing symbolic link at bundle directory {target}",
+            })
+            continue
         if target.is_dir() and not overwrite:
             # The fingerprint is part of the test here, not just the file list. It
             # used to be skipped, so after a failed --overwrite a retry without the
@@ -430,24 +440,16 @@ def install(
                         f"{local} does not match the digest the manifest records for it"
                     )
                 archive = local
-            staging = _unpack(archive, models_dir, endpoint)
-        except (NetworkError, OSError) as exc:
+            with stage_bundle(target, ".incoming") as staging:
+                _unpack(archive, staging, endpoint)
+                problems = _candidate_problems(staging, endpoint)
+                if not problems:
+                    replace_bundle(staging, target)
+        except (NetworkError, ModelError, OSError) as exc:
             out.append({"endpoint": endpoint, "installed": False, "reason": str(exc), "ok": False})
             continue
 
-        # Verified at the staging path, so a candidate that does not load here never
-        # displaces a bundle that does. Every booster is loaded, not just counted: a
-        # truncated fold file passed a count and failed at the first prediction,
-        # after the working bundle was gone.
-        ok, problems = verify(staging, check_fingerprint=True)
-        if ok and (read_metadata(staging).get("endpoint") or {}).get("key") != endpoint:
-            ok = False
-            problems = [
-                f"the archive's bundle is for "
-                f"{(read_metadata(staging).get('endpoint') or {}).get('key')!r}, not {endpoint!r}"
-            ]
-        if not ok:
-            shutil.rmtree(staging, ignore_errors=True)
+        if problems:
             log.error("%s does not verify here, so it was not installed: %s", endpoint, "; ".join(problems))
             out.append({
                 "endpoint": endpoint,
@@ -462,9 +464,6 @@ def install(
             })
             continue
 
-        if target.exists():
-            shutil.rmtree(target)
-        staging.replace(target)
         out.append({
             "endpoint": endpoint,
             "installed": True,

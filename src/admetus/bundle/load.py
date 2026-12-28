@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import sys
+import zipfile
+import zlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -87,9 +89,12 @@ def read_metadata(directory: Path) -> dict[str, Any]:
             f"Train one with 'admetus train --endpoint {Path(directory).name}'."
         )
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ModelError(f"{path} is not readable JSON: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise ModelError(f"{path} must contain a JSON object")
+    return meta
 
 
 #: The last section a complete LightGBM text model carries. A file cut short keeps
@@ -187,7 +192,7 @@ def retired_post_processing(meta: dict[str, Any]) -> list[str]:
         except AttributeError:  # pragma: no cover - a record of another shape
             found.append(field)
     endpoint = meta.get("endpoint") or {}
-    if endpoint.get("output_range"):
+    if isinstance(endpoint, dict) and endpoint.get("output_range"):
         found.append("endpoint.output_range")
     return found
 
@@ -216,13 +221,45 @@ def verify(
     Returns:
         ``(ok, problems)``.
     """
-    problems: list[str] = []
     directory = Path(directory)
     try:
         meta = read_metadata(directory)
     except ModelError as exc:
         return False, [str(exc)]
+    _, problems = _check(directory, meta, check_fingerprint, check_boosters)
+    return not problems, problems
 
+
+def _read_basis(columns: Path, n_raw: int) -> ColumnBasis:
+    """Read the NPZ and its lazy array before closing it, reporting corrupt inputs together."""
+    try:
+        with np.load(columns, allow_pickle=False) as archive:
+            kept = archive["kept_indices"]
+        if not isinstance(kept, np.ndarray) or kept.dtype.kind not in "iu":
+            raise ValueError("kept_indices must be an integer array")
+        if np.any(kept < 0) or np.any(kept >= n_raw):
+            raise ValueError("kept_indices are outside the raw feature space")
+        return ColumnBasis(kept=kept.astype(np.int32, copy=False), n_raw=n_raw)
+    except (OSError, EOFError, ValueError, TypeError, KeyError, zipfile.BadZipFile, zlib.error) as exc:
+        raise SpecMismatchError(f"{columns.name} cannot be read: {exc}") from exc
+
+
+def _check(
+    directory: Path, meta: dict[str, Any], check_fingerprint: bool, check_boosters: bool,
+) -> tuple[ColumnBasis | None, list[str]]:
+    """Keep the checked basis for prediction so a second read cannot change it."""
+    problems: list[str] = []
+    endpoint = meta.get("endpoint")
+    if (
+        not isinstance(endpoint, dict)
+        or not isinstance(endpoint.get("key"), str)
+        or not endpoint["key"]
+        or endpoint.get("task") not in ("classification", "regression")
+        or not isinstance(endpoint.get("metric"), str)
+    ):
+        problems.append("endpoint must record a key, task and metric")
+    if meta.get("libraries") is not None and not isinstance(meta["libraries"], dict):
+        problems.append("libraries must be a JSON object")
     retired = retired_post_processing(meta)
     if retired:
         problems.append(
@@ -236,40 +273,52 @@ def verify(
     featurizer = meta.get("featurizer") or {}
     try:
         spec = FeaturizerSpec.from_dict(featurizer["spec"])
-    except (KeyError, ValueError) as exc:
-        return False, [*problems, f"featurizer spec is unusable: {exc}"]
+    except (KeyError, TypeError, ValueError) as exc:
+        return None, [*problems, f"featurizer spec is unusable: {exc}"]
 
     if spec.spec_sha256 != featurizer.get("spec_sha256"):
         problems.append("featurizer spec digest does not match the spec recorded beside it")
 
     columns = directory / COLUMNS_FILE
+    basis = None
     if not columns.is_file():
         problems.append(f"{COLUMNS_FILE} is missing")
     else:
-        kept = np.load(columns)["kept_indices"]
-        if spec.column_sha256(kept) != featurizer.get("column_sha256"):
-            problems.append("retained columns do not match the digest recorded for them")
-        if int(kept.size) != int(featurizer.get("n_features", -1)):
-            problems.append("retained column count disagrees with the bundle record")
+        try:
+            basis = _read_basis(columns, spec.n_features)
+        except SpecMismatchError as exc:
+            problems.append(str(exc))
+        else:
+            if spec.column_sha256(basis.kept) != featurizer.get("column_sha256"):
+                problems.append("retained columns do not match the digest recorded for them")
+            if basis.n_cols != featurizer.get("n_features"):
+                problems.append("retained column count disagrees with the bundle record")
+            if basis.n_raw != featurizer.get("n_raw_features"):
+                problems.append("raw column count disagrees with the featurizer spec")
 
-    expected = int((meta.get("model") or {}).get("n_boosters", 0))
-    found = sum(1 for i in range(expected) if (directory / BOOSTER_PATTERN.format(index=i)).is_file())
-    if found != expected:
-        problems.append(f"expected {expected} booster file(s), found {found}")
-    elif check_boosters:
-        # The cheap structural look first, so an obviously broken file does not cost
-        # a subprocess, then the only check that settles it.
-        for index in range(expected):
-            path = directory / BOOSTER_PATTERN.format(index=index)
+    model = meta.get("model")
+    if not isinstance(model, dict):
+        return basis, [*problems, "the bundle's model must be a JSON object"]
+    expected = model.get("n_boosters")
+    if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
+        return basis, [*problems, "model.n_boosters must be a positive integer"]
+    for index in range(expected):
+        path = directory / BOOSTER_PATTERN.format(index=index)
+        if not path.is_file():
+            problems.append(f"expected {expected} booster file(s), {path.name} is missing")
+            break
+        if check_boosters:
             problem = _booster_problem(path)
             if problem:
                 problems.append(f"{path.name} {problem}")
-        if not problems:
-            problems.extend(_boosters_load(directory))
+    if check_boosters and not problems:
+        problems.extend(_boosters_load(directory))
 
     if check_fingerprint:
         recorded = featurizer.get("golden_fingerprint")
-        if recorded:
+        if not isinstance(recorded, str) or not recorded:
+            problems.append("the bundle has no usable golden_fingerprint to verify")
+        else:
             try:
                 actual = golden_fingerprint(spec)
             except Exception as exc:  # pragma: no cover - RDKit failure
@@ -281,7 +330,7 @@ def verify(
                         f"({actual[:16]} vs {recorded[:16]}); this install would read different "
                         "features than the model was trained on"
                     )
-    return not problems, problems
+    return basis, problems
 
 
 @lru_cache(maxsize=64)
@@ -297,16 +346,15 @@ def load(directory: str, check_fingerprint: bool = True) -> LoadedModel:
     """
     path = Path(directory)
     meta = read_metadata(path)
-    featurizer = meta["featurizer"]
-    spec = FeaturizerSpec.from_dict(featurizer["spec"])
 
-    # The boosters are loaded immediately below, so verifying them here would read
-    # every file twice.
-    ok, problems = verify(path, check_fingerprint=check_fingerprint, check_boosters=False)
-    if not ok:
+    # Skip the verification subprocess. We check each file's structure here and
+    # let LightGBM parse it once. Only the subprocess can isolate a native abort.
+    basis, problems = _check(path, meta, check_fingerprint, check_boosters=False)
+    if problems or basis is None:
         raise SpecMismatchError(
             f"model bundle at {path} cannot be used here:\n  - " + "\n  - ".join(problems)
         )
+    spec = FeaturizerSpec.from_dict(meta["featurizer"]["spec"])
 
     recorded_rdkit = (meta.get("libraries") or {}).get("rdkit")
     if recorded_rdkit:
@@ -320,13 +368,22 @@ def load(directory: str, check_fingerprint: bool = True) -> LoadedModel:
             )
 
     lgb = load_lightgbm()
-    n_boosters = int(meta["model"]["n_boosters"])
-    boosters = [
-        lgb.Booster(model_file=str(path / BOOSTER_PATTERN.format(index=i))) for i in range(n_boosters)
-    ]
-
-    kept = np.load(path / COLUMNS_FILE)["kept_indices"].astype(np.int32)
-    basis = ColumnBasis(kept=kept, n_raw=int(featurizer["n_raw_features"]))
+    n_boosters = meta["model"]["n_boosters"]
+    boosters = []
+    for index in range(n_boosters):
+        filename = path / BOOSTER_PATTERN.format(index=index)
+        problem = _booster_problem(filename)
+        if problem:
+            raise ModelError(f"{filename} {problem}")
+        try:
+            booster = lgb.Booster(model_file=str(filename))
+            width = int(booster.num_feature())
+        except (lgb.basic.LightGBMError, OSError, ValueError) as exc:
+            # LightGBM reads trailing metadata as JSON, which can raise ValueError.
+            raise ModelError(f"{filename} could not be loaded by LightGBM: {exc}") from exc
+        if width != basis.n_cols:
+            raise SpecMismatchError(f"{filename} expects {width} feature(s) but the bundle's basis has {basis.n_cols}")
+        boosters.append(booster)
 
     endpoint = meta["endpoint"]
     return LoadedModel(
@@ -346,7 +403,7 @@ def available(models_dir: Path) -> list[str]:
     models_dir = Path(models_dir)
     if not models_dir.is_dir():
         return []
-    return sorted(p.name for p in models_dir.iterdir() if (p / BUNDLE_FILE).is_file())
+    return sorted(p.name for p in models_dir.iterdir() if not p.name.startswith(".") and (p / BUNDLE_FILE).is_file())
 
 
 __all__ = [

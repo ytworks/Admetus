@@ -18,12 +18,42 @@ from admetus.cli.options import (
     run_guarded,
     setup_logging,
 )
-from admetus.errors import EXIT_NO_MODEL, UsageError
+from admetus.errors import EXIT_NO_MODEL, ModelError, UsageError
 
 
 @click.group("models")
 def models_group() -> None:
     """Inspect and check the trained model bundles."""
+
+
+def _list_entry(path: Path) -> dict:
+    """A malformed record should not hide other installed models from the listing."""
+    meta = read_metadata(path)
+    try:
+        entry = {
+            "endpoint": path.name,
+            "created_at": meta.get("created_at"),
+            "task": meta["endpoint"]["task"],
+            "metric": meta["endpoint"]["metric"],
+            "n_boosters": meta["model"]["n_boosters"],
+            "n_features": meta["featurizer"]["n_features"],
+            "feature_set": meta["featurizer"]["spec"]["feature_set"],
+            "primary": (meta.get("metrics") or {}).get("primary"),
+            "spec_sha256": meta["featurizer"]["spec_sha256"],
+        }
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ModelError(f"cannot read bundle summary at {path}: {exc}") from exc
+    if not isinstance(entry["metric"], str) or not isinstance(entry["feature_set"], str):
+        raise ModelError(f"invalid metric or feature set at {path}")
+    if not isinstance(entry["n_features"], int):
+        raise ModelError(f"invalid feature count at {path}")
+    primary = entry["primary"]
+    if primary is not None and (
+        not isinstance(primary, dict)
+        or any(k in primary and not isinstance(primary[k], (int, float)) for k in ("value", "ci_low", "ci_high"))
+    ):
+        raise ModelError(f"invalid primary metric at {path}")
+    return entry
 
 
 @models_group.command("list")
@@ -45,18 +75,12 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
         problems = 0
         for key in keys:
             path = directory / key
-            meta = read_metadata(path)
-            entry = {
-                "endpoint": key,
-                "created_at": meta.get("created_at"),
-                "task": meta["endpoint"]["task"],
-                "metric": meta["endpoint"]["metric"],
-                "n_boosters": meta["model"]["n_boosters"],
-                "n_features": meta["featurizer"]["n_features"],
-                "feature_set": meta["featurizer"]["spec"]["feature_set"],
-                "primary": (meta.get("metrics") or {}).get("primary"),
-                "spec_sha256": meta["featurizer"]["spec_sha256"],
-            }
+            try:
+                entry = _list_entry(path)
+            except ModelError as error:
+                entries.append({"endpoint": key, "verified": False, "problems": [str(error)]})
+                problems += 1
+                continue
             if do_verify:
                 ok, found = verify(path)
                 entry["verified"] = ok
@@ -66,7 +90,7 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
 
         if as_json:
             emit({
-                "ok": problems == 0,
+                "ok": bool(entries) and problems == 0,
                 "models_dir": str(directory),
                 "n_models": len(entries),
                 "n_problems": problems,
@@ -79,6 +103,9 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
                 raise SystemExit(EXIT_NO_MODEL)
             click.echo(f"{'endpoint':<22} {'metric':<9} {'score':<24} {'features':>9} {'set':<12} created")
             for entry in entries:
+                if "metric" not in entry:
+                    click.echo(f"{entry['endpoint']:<22} PROBLEM  {entry['problems'][0]}")
+                    continue
                 primary = entry["primary"] or {}
                 score = (
                     f"{primary.get('value', float('nan')):.4f} "
@@ -92,7 +119,7 @@ def list_command(ctx: click.Context, models_dir: Path | None, do_verify: bool, a
                     f"{str(entry['created_at'])[:10]}{mark}"
                 )
             click.echo(f"\n{len(entries)} bundle(s) in {directory}")
-        if problems:
+        if not entries or problems:
             raise SystemExit(EXIT_NO_MODEL)
 
     run_guarded(body, as_json=as_json)

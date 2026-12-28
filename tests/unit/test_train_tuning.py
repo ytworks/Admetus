@@ -243,6 +243,26 @@ def test_a_study_is_named_after_the_settings_its_trials_depend_on():
     assert base != study_name("herg", "morgan_p2", 1632, 5, auroc)          # endpoint
 
 
+def test_study_identity_pins_training_inputs_and_feature_space():
+    args = ("dili", "morgan_p23", 89852, 3, tuning.fixed_params("classification", "auroc"))
+    identity = {
+        "dataset_sha256": tuning.training_sha256(["CC", "CN"], [0, 1]),
+        "spec_sha256": "features",
+        "golden_fingerprint": "bits",
+    }
+    base = tuning.study_name(*args, **identity)
+    assert base == tuning.study_name(*args, **identity)
+    assert base != tuning.study_name(*args)  # old name is only used to count stranded trials
+    for change in (
+        {"dataset_sha256": tuning.training_sha256(["CC", "CN"], [1, 0])},
+        {"dataset_sha256": tuning.training_sha256(["CC", "CO"], [0, 1])},
+        {"dataset_sha256": tuning.training_sha256(["CN", "CC"], [1, 0])},
+        {"spec_sha256": "changed"},
+        {"golden_fingerprint": "changed"},
+    ):
+        assert base != tuning.study_name(*args, **(identity | change))
+
+
 def test_the_full_winning_parameter_set_is_recorded_for_rebuilds():
     """A trial records only the stage it varied, so the whole set must be stored.
 

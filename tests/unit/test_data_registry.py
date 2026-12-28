@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from admetus.data.registry import (
@@ -163,3 +165,17 @@ def test_no_endpoint_declares_a_transform_a_range_or_a_pipeline():
         assert endpoint.output_range is None, endpoint.key
         assert endpoint.standardize == (), endpoint.key
         assert endpoint.featurizer_spec().standardize == (), endpoint.key
+
+
+def test_data_sources_table_tracks_the_registry():
+    docs = Path(__file__).resolve().parents[2] / "docs" / "data-sources.md"
+    table = docs.read_text(encoding="utf-8").split("## Datasets\n", 1)[1].split("\n## ", 1)[0]
+    rows = [
+        [cell.strip() for cell in line.split("|")[1:-1]]
+        for line in table.splitlines() if line.startswith("| `")
+    ]
+    assert rows == [
+        [f"`{e.key}`", e.tdc_name, str(e.dataverse_id), e.task, f"{e.expected_rows:,}",
+         "yes" if e.in_official_group else "-"]
+        for e in all_endpoints()
+    ]

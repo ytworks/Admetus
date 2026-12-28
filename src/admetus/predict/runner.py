@@ -3,13 +3,7 @@
 The shape of the work, and why:
 
 * **Featurize each distinct molecule once per feature space and serve every
-  endpoint from it.** A feature vector does not depend on the endpoint, so
-  computing it per endpoint would repeat the expensive step 29 times. It does
-  depend on the feature space, and the 29 endpoints do not all share one: the
-  feature set is chosen per endpoint by measurement, so a run spanning all of them
-  featurizes each chunk once per distinct space -- three times today. The extra
-  passes are nearly free next to the first, because the cost is the 3-point
-  pharmacophore block and the narrower spaces do not have it.
+  endpoint from it.** The published bundles share one space.
 * **Deduplicate within a chunk, plus a bounded memo across chunks.** A dictionary
   covering a ten-million-row file would need gigabytes; a chunk-local map plus a
   capped recent-molecules cache is bounded and catches the repeats that matter.
@@ -37,6 +31,7 @@ from admetus.chem.parallel import DEFAULT_BATCH_SIZE, Featurizer, resolve_jobs
 from admetus.errors import InputDataError
 from admetus.logging import get_logger, progress_disabled
 from admetus.predict import csvio
+from admetus.predict.distinct import DistinctCount
 from admetus.train import prune
 
 log = get_logger("predict")
@@ -76,7 +71,13 @@ class Options:
 
 @dataclass
 class Report:
-    """What a run did, for ``--report``."""
+    """What a run did, for ``--report``.
+
+    Unique counts span the file. Raw inputs include failures. Canonical SMILES
+    count only successful featurizations. A molecule processed again after
+    cache eviction contributes again to n_featurized, but not to unique counts.
+    Endpoint counts refer to output rows with a prediction, including cache hits.
+    """
 
     n_rows: int = 0
     n_unique_raw: int = 0
@@ -114,6 +115,13 @@ def column_names(model: LoadedModel, options: Options) -> list[str]:
     names = [base]
     names.append(f"{base}_sd_log10" if model.transform.is_log else f"{base}_ens_sd")
     return names
+
+
+def added_columns(header: list[str], models: list[LoadedModel], options: Options) -> list[str]:
+    """Resolve the same output names for JSON preflight and CSV writing."""
+    wanted = [name for model in models for name in column_names(model, options)]
+    wanted.append(f"{options.column_prefix}admetus_error")
+    return csvio.unique_names(header, wanted, options.on_collision)
 
 
 def _format(value: float, precision: int) -> str:
@@ -194,7 +202,7 @@ def run(
         The :class:`Report`.
 
     Raises:
-        InputDataError: The input is unusable, or every row failed.
+        InputDataError: The input is unusable or a requested limit is exceeded.
     """
     if not models:
         raise InputDataError("no models selected")
@@ -221,22 +229,19 @@ def run(
         raise InputDataError(f"{source} has no header row") from None
 
     smiles_at = csvio.find_column(header.fields, options.smiles_column)
-    wanted: list[str] = []
-    per_model: list[list[str]] = []
-    for model in models:
-        names = column_names(model, options)
-        per_model.append(names)
-        wanted.extend(names)
-    wanted.append(f"{options.column_prefix}admetus_error")
-
-    resolved = csvio.unique_names(header.fields, wanted, options.on_collision)
+    per_model = [column_names(model, options) for model in models]
+    resolved = added_columns(header.fields, models, options)
     report.added_columns = resolved
     n_header = len(header.fields)
     ragged = csvio.RaggedPolicy(options.on_ragged)
 
-    jobs = resolve_jobs(options.jobs, options.chunk_size)
     memo: OrderedDict[str, tuple[list[str], str | None]] = OrderedDict()
     endpoint_stats = [{"key": m.key, "n_predicted": 0} for m in models]
+    prediction_columns = []
+    offset = 0
+    for names in per_model:
+        prediction_columns.append(offset)
+        offset += len(names)
     blank = [EMPTY] * (len(resolved) - 1)
 
     t_featurize = 0.0
@@ -246,10 +251,9 @@ def run(
         out = stack.enter_context(
             csvio.Appender(destination, dialect, stdout=sys.stdout if destination is None else None)
         )
-        featurizers = [
-            stack.enter_context(Featurizer(group.spec, jobs=jobs, batch_size=options.batch_size))
-            for group in groups
-        ]
+        raw_seen = stack.enter_context(contextlib.closing(DistinctCount(options.memo_size)))
+        canonical_seen = stack.enter_context(contextlib.closing(DistinctCount(options.memo_size)))
+        by_jobs: dict[int, list[Featurizer]] = {}
         out.write(header, resolved)
 
         for chunk in _chunks(records, options.chunk_size):
@@ -276,21 +280,25 @@ def run(
                     continue
                 pending.setdefault(text, []).append(position)
 
-            report.n_unique_raw += len(pending)
             distinct = list(pending)
+            for text in distinct:
+                raw_seen.add(text)
+            # Only cache misses incur work. Delay pool creation until a chunk
+            # needs it, and reuse it even if small chunks intervene.
+            jobs = resolve_jobs(options.jobs, len(distinct))
+            if distinct and jobs not in by_jobs:
+                by_jobs[jobs] = [
+                    stack.enter_context(Featurizer(group.spec, jobs=jobs, batch_size=options.batch_size))
+                    for group in groups
+                ]
 
-            # One slot per endpoint per molecule. A molecule can succeed in one
-            # feature space and fail in another, because the standardization
-            # pipeline is part of the space -- the endpoints whose label describes
-            # a salt keep it, and the rest reduce to the largest fragment. So the
-            # slots are filled per space and the empty ones stay empty rather than
-            # taking a value computed for a different molecule.
+            # Keep separate slots in case a molecule fails in one space only.
             slots: dict[str, list[list[str] | None]] = {
                 text: [None] * len(models) for text in distinct
             }
             reasons_for: dict[str, list[str]] = {}
 
-            for group_index, (group, featurizer) in enumerate(zip(groups, featurizers)):
+            for group_index, (group, featurizer) in enumerate(zip(groups, by_jobs.get(jobs, []))):
                 spec = group.spec
                 t0 = time.time()
                 featurized = featurizer.run(distinct) if distinct else None
@@ -308,6 +316,9 @@ def run(
                             continue
                         rows.append(indices)
                         keys.append(text)
+                        canonical = featurized.canonical[offset]
+                        if canonical is not None:
+                            canonical_seen.add(canonical)
                         # Counted once per molecule, from the first space, so the
                         # figure stays a molecule count rather than a pass count.
                         if featurized.changed[offset] and group_index == 0:
@@ -320,7 +331,6 @@ def run(
                 matrix = build_csr(rows, spec.n_features)
                 for position in group.positions:
                     produced = predict_block(models[position], matrix, options)
-                    endpoint_stats[position]["n_predicted"] += produced.n_predicted
                     for offset, text in enumerate(keys):
                         slots[text][position] = produced.values[offset]
                 t_predict += time.time() - t0
@@ -339,7 +349,6 @@ def run(
                             cells if cells is not None else [EMPTY] * len(per_model[position])
                         )
                     memo[text] = (assembled, reason)
-                    report.n_unique_canonical += 1
                     report.n_featurized += 1
                 memo.move_to_end(text)
 
@@ -365,6 +374,9 @@ def run(
                             f"--max-failures limit of {options.max_failures}"
                         )
                 out.write(record, [*pad, *cells, reason or EMPTY])
+                for stats, column in zip(endpoint_stats, prediction_columns):
+                    if cells[column]:
+                        stats["n_predicted"] += 1
 
             # Now that every row of this chunk has been written, bound what is
             # carried into the next one.
@@ -373,6 +385,9 @@ def run(
 
             if not progress_disabled():
                 log.info("processed %d row(s)", report.n_rows)
+
+        report.n_unique_raw = len(raw_seen)
+        report.n_unique_canonical = len(canonical_seen)
 
     report.endpoints = endpoint_stats
     report.timings = {
@@ -411,6 +426,7 @@ __all__ = [
     "Options",
     "Report",
     "SpecGroup",
+    "added_columns",
     "column_names",
     "predict_block",
     "run",

@@ -1,19 +1,7 @@
-"""Turning fold predictions into one number to search against.
+"""Assemble raw validation predictions in training-row order for diagnostics.
 
-Averaging a metric over folds is both biased and noisy when folds are small. One
-endpoint here has 190 positives in total, so a fold's validation set holds around
-38 and its average precision is close to noise -- and that noise would *be* the
-hyperparameter search's objective.
-
-Pooling every out-of-fold prediction into a single vector and scoring it once is
-far steadier, and it matches what the published benchmark does on its single test
-set. Half-life illustrates the gap: a fold Spearman over 107 compounds has a
-standard error near 0.10, wider than the spread of the leaderboard's top ten,
-while the pooled value over 533 is near 0.043.
-
-For regression there is a catch. Scaffold-grouped folds differ in their mean
-level, and pooling raw predictions lets those offsets inflate rank correlation on
-their own. Predictions are therefore centred per fold before pooling.
+Each fold has already used its validation rows to tune and stop. Pooling preserves
+the predictor's output exactly. The labels are used only to compute metrics.
 """
 
 from __future__ import annotations
@@ -25,6 +13,8 @@ import numpy as np
 from admetus.train import metrics as metrics_mod
 from admetus.train.cv import FoldFit
 
+POOLED_OOF_METHOD = "raw"
+
 
 @dataclass(frozen=True)
 class PooledOutOfFold:
@@ -32,7 +22,7 @@ class PooledOutOfFold:
 
     Attributes:
         prediction: One prediction per training row.
-        covered: Rows that some fold held out, so the prediction is honest.
+        covered: Rows that some fold held out for validation.
         per_fold: Each fold's own metric, kept as a diagnostic only.
     """
 
@@ -63,12 +53,7 @@ def pool(fits: list[FoldFit], n_rows: int, task: str, metric: str, y: np.ndarray
     per_fold: list[float] = []
 
     for fit in fits:
-        values = fit.valid_pred
-        if task == "regression":
-            # Remove the fold's own level so between-fold offsets cannot flatter
-            # a rank correlation computed over the pooled vector.
-            values = values - np.mean(values) + np.mean(y[fit.valid_rows])
-        prediction[fit.valid_rows] = values
+        prediction[fit.valid_rows] = fit.valid_pred
         covered[fit.valid_rows] = True
         try:
             per_fold.append(metrics_mod.compute(metric, y[fit.valid_rows], fit.valid_pred))
@@ -115,4 +100,4 @@ def fold_diagnostics(pooled: PooledOutOfFold) -> dict[str, float]:
     }
 
 
-__all__ = ["PooledOutOfFold", "as_objective", "fold_diagnostics", "pool", "score"]
+__all__ = ["POOLED_OOF_METHOD", "PooledOutOfFold", "as_objective", "fold_diagnostics", "pool", "score"]

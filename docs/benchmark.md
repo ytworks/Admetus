@@ -173,24 +173,29 @@ chunk, and for falling back to in-process work on small inputs.
 
 ## Prediction throughput and memory
 
-End to end, as a caller pays it: reading the CSV, featurizing, every endpoint's booster, and
-writing the file. Bundles from the `models-v0.1.0` release, default worker count, peak resident
-set size as `/usr/bin/time -l` reports it.
+Measured on 2026-12-28 with the published `models-v0.1.0` bundles. The wall
+clock includes starting the CLI, reading the CSV, loading the models, generating
+features, predicting and writing the output and report. These are single runs
+after the test jobs finished. Shorter runs are especially sensitive to system load.
 
-| input                                       | endpoints    | featurization | wall clock | peak resident |
-|---------------------------------------------|--------------|---------------|------------|---------------|
-| 3 molecules (aspirin, caffeine, ibuprofen)  | 29           | in-process    | 2.1 s      | 686 MiB       |
-| 1,000 molecules (first 1,000 of AMES)       | 29           | in-process    | 2.3 s      | 687 MiB       |
-| 9,982 molecules (the AqSolDB curation)      | 29           | 8 workers     | 13.4 s     | 778 MiB       |
-| 1,000 molecules (first 1,000 of AMES)       | 1 (`dili`)   | in-process    | 1.4 s      | 234 MiB       |
+| Input | Endpoints | Workers | Wall clock | Parent RSS | Process tree RSS |
+|---|---|---|---|---|---|
+| 3 molecules (aspirin, caffeine, ibuprofen) | 29 | in-process | 3.167 s | 661 MiB | 661 MiB |
+| First 1,000 AMES rows | 29 | in-process | 5.633 s | 648 MiB | 648 MiB |
+| 9,982 AqSolDB rows | 29 | 8 | 15.297 s | 682 MiB | 1,469 MiB |
+| First 1,000 AMES rows | 1 (`dili`) | in-process | 3.297 s | 230 MiB | 230 MiB |
 
-Featurization stays in the calling process below 2,000 molecules, so only the third row pays pool
-startup. That row is **745 molecules per second end to end**, with 29 predictions per molecule.
+The AqSolDB run processed **653 input rows per second**. With automatic worker
+selection, each chunk with fewer than 2,000 distinct uncached input strings
+runs in the parent. Larger chunks can start a pool, which later chunks reuse.
+A positive `--jobs` overrides that decision. The worker counts above come from
+the debug log.
 
-**Memory is set by how many bundles are loaded, not by how many rows are predicted.** Three
-molecules over 29 endpoints already costs 686 MiB; 9,982 molecules add 92 MiB on top of it. One
-endpoint instead of 29 is 234 MiB. On disk the 29 bundles are 42 MB as published archives and
-about 200 MB installed.
+The RSS columns give the maxima of separate samples of the CLI process and
+the sum for that process and its descendants. The sampler reads `ps` with
+a 50 ms wait between samples. It can miss short peaks, and summing RSS counts
+shared pages once per process. A parent-only measurement understates the
+memory involved in parallel runs.
 
 Two of the 9,982 AqSolDB molecules fail to parse -- `CC1=CC=C[NH+2]([O-])[CH-]1` and
 `O=C(O)C1=C[NH+2]([O-])[CH-]C=C1` -- and are reported with a reason rather than substituted.
@@ -198,13 +203,77 @@ Both are in the benchmark group's published `test.csv` and neither is in `train_
 why `solubility` is the one row of the official protocol table that is not leaderboard-comparable:
 1,995 of 1,997 test rows scored.
 
-Reproduce with:
+With the pinned data under `data/raw` and the bundles under `models`, run
 
-```
-/usr/bin/time -l admetus predict -i in.csv -o out.csv --all --models-dir models
+```bash
+python scripts/bench_predict.py
 ```
 
-Two consecutive runs on an idle machine agreed to within 0.2%; the figures above are the second.
+## Training comparisons
+
+### Results on 2026-12-28
+
+The [comparison tables](training-comparison.md) cover all 22 official endpoints.
+The [run records](training-comparison.json) include the settings, per-seed scores,
+range checks, trial counts and stopping rounds. All 255 runs finished, with
+completed tuning trials in all 765 folds. The two unparseable test rows for
+`solubility` remain excluded. Its reference score covers 1,995 of 1,997 rows.
+
+* **PK regression.** `log10_safe` improved Spearman in all five seeds for each
+  of the four endpoints and reduced negative predictions from 168 to zero across
+  those runs. MAE fell for all four. RMSE also fell for `vdss` and `half_life`,
+  but rose for both clearance tasks. Review the larger errors on those tasks
+  before choosing a transform for uses that require accurate absolute values.
+* **Classification.** `binary_logloss` met the criteria below for `bbb` and
+  `herg` (four wins each) and `dili` (five wins). Keep `binary_error` as the
+  general default. For example, on `ames` four small gains were outweighed by
+  the loss on seed 4.
+* **Repeated structures.** None of the 12 grouping experiments passed the
+  criteria. Keep the published rows. The separate `ppbr` reference had a mean
+  MAE of 8.170 percentage points and 44 out-of-range predictions over five seeds.
+
+The reference scores here come from fresh runs at the same budget as the
+candidates. The wall-clock limit allows the number of trials to vary with
+system load. The published model bundles and leaderboard report are unchanged.
+
+Regenerate the tables from the saved measurements without training again.
+
+```bash
+python scripts/compare_training.py --render docs/training-comparison.json > docs/training-comparison.md
+```
+
+### Protocol
+
+Run `python scripts/compare_training.py --workers 6` with the training extra
+and verified official splits. The script uses a fresh study per fold and
+one LightGBM thread per worker. It checkpoints completed seeds under
+`build/training-comparison/`. Running the same command again reuses those
+records if settings, versions and data agree. A changed setup requires a
+different `--work-dir`. The script writes a separate `report.json` and
+`comparison.md` and never publishes bundles.
+
+Every reference run uses the published split, seeds 1–5, three folds and
+60 seconds of tuning per fold. Each comparison changes one choice.
+
+* For `vdss`, `half_life`, `clearance_hepatocyte` and `clearance_microsome`,
+  fit a log floor on each fold's training rows. Invert predictions before
+  averaging them and score on the published scale.
+* For all 13 official classification tasks, compare tuning and stopping on
+  `binary_logloss` with `binary_error`. Keep the binary objective and report
+  AUROC and average precision. `tox21_nr_ar` and `carcinogens` lack official splits.
+* When canonical structures repeat in `train_val`, compare keeping every row
+  with taking group medians for regression or keeping one row per consistent
+  classification group and dropping conflicting groups. Never alter the test
+  rows. For `ppbr`, keep all rows because the official files omit species,
+  and count predictions outside 0–100% alongside MAE.
+
+A recommendation requires complete scoring, a better unrounded mean on the
+registered metric and improvement in at least four paired seeds. PK candidates
+must also produce zero negative predictions. If any fold in either arm ran
+without a completed tuning trial, defer that recommendation. The table counts
+how often the tuner rebuilt a booster. These are screening criteria.
+The seeds share a test set, so wins do not establish statistical significance.
+The production defaults stay fixed.
 
 ## Why there is no vendored fast pharmacophore path
 

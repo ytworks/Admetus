@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from pathlib import Path
 
 from admetus.bundle.load import available, read_metadata
+from admetus.data.protocol import checked_result
 from admetus.data.registry import all_endpoints
+from admetus.train.objectives import POOLED_OOF_METHOD
 
 #: How many decimals each metric is quoted to. MAE on `ppbr` is a percentage point
 #: and on `caco2` a log unit, so a single width would be wrong for one of them.
@@ -103,24 +106,24 @@ def oof_comparison(models_dir: Path) -> dict[str, object]:
     taken from the endpoint's metric: for MAE a smaller value is better, so
     "flattering" means a *lower* out-of-fold number.
 
-    Only the bundles the held-out table publishes are read, so the sentence always
-    describes the rows printed above it.
-
-    Generated, not remembered. The earlier pipeline's figure -- out-of-fold better at
-    26 of 29 endpoints by a median of 0.045 -- described calibrated, pruned,
-    single-booster predictions and does not survive the realignment: the shipped
-    prediction is now the mean of every fold model, while the out-of-fold score is
-    one booster per row, so out-of-fold is usually the pessimistic one.
+    Include only explicitly raw pooled predictions. Unmarked legacy bundles
+    centred regression predictions on validation labels. Their held-out results
+    are still publishable.
     """
     keep, excluded = eligible(models_dir)
     gaps: list[tuple[str, float]] = []
+    incompatible = 0
     for endpoint in all_endpoints():
         meta = keep.get(endpoint.key)
         if meta is None:
             continue
-        oof = (meta.get("cross_validation") or {}).get("pooled_oof_score")
+        cv = meta.get("cross_validation") or {}
+        if cv.get("pooled_oof_method") != POOLED_OOF_METHOD:
+            incompatible += 1
+            continue
+        oof = cv.get("pooled_oof_score")
         held = ((meta.get("metrics") or {}).get("primary") or {}).get("value")
-        if oof is None or held is None:
+        if oof is None or held is None or not math.isfinite(oof) or not math.isfinite(held):
             continue
         flatter = (oof - held) if endpoint.higher_is_better else (held - oof)
         gaps.append((endpoint.key, flatter))
@@ -129,16 +132,15 @@ def oof_comparison(models_dir: Path) -> dict[str, object]:
         f"; {len(excluded)} bundle(s) excluded, measured on another split"
         if excluded else ""
     )
+    if incompatible:
+        note += f"; {incompatible} bundle(s) excluded without a raw pooling marker"
     if not gaps:
         return {
             "n": 0,
             "n_flattering": 0,
             "median_abs_gap": None,
             "largest_flattering": None,
-            "sentence": (
-                "no bundle measured on the random holdout, so there is nothing to "
-                f"compare{note}"
-            ),
+            "sentence": f"no eligible raw out-of-fold scores, so there is nothing to compare{note}",
         }
 
     flattering = [g for g in gaps if g[1] > 0]
@@ -153,8 +155,7 @@ def oof_comparison(models_dir: Path) -> dict[str, object]:
         "median_abs_gap": round(median_gap, 4),
         "largest_flattering": worst if worst[1] > 0 else None,
         "sentence": (
-            f"out-of-fold and held-out disagree at every endpoint; out-of-fold is the "
-            f"more favourable of the two at {len(flattering)} of {len(gaps)}, and the "
+            f"raw out-of-fold is more favourable than held-out at {len(flattering)} of {len(gaps)}, and the "
             f"median absolute gap is {median_gap:.3f}{note}"
         ),
     }
@@ -195,7 +196,7 @@ def held_out_table(models_dir: Path, official_only: bool = False) -> str:
 def official_table(report: Path) -> str:
     """One row per endpoint of the official group: mean and spread over the seeds."""
     payload = json.loads(Path(report).read_text(encoding="utf-8"))
-    by_key = {r["endpoint"]: r for r in payload.get("results", [])}
+    by_key = {r["endpoint"]: checked_result(r) for r in payload.get("results", [])}
     lines = [
         "| Endpoint | Metric | Official protocol | Seeds | Test rows scored | Comparable |",
         "|---|---|---|---|---|---|",

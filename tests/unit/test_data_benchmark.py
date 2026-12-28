@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from admetus.data import benchmark
+from admetus.data.download import sha256_file
 from admetus.data.registry import get_endpoint, official_endpoints
 from admetus.errors import InputDataError, NetworkError, UsageError
 
@@ -36,11 +37,17 @@ TRAIN_VAL = (
 TEST = "Drug_ID,Drug,Y\nDrug 4,CCN,1\nDrug 5,c1ccncc1,0\n"
 
 
-def write_split(root, endpoint, train_val=TRAIN_VAL, test=TEST):
+def write_split(root, endpoint, monkeypatch, train_val=TRAIN_VAL, test=TEST):
+    """Pin a local fixture archive, so production verification runs in tests too."""
     directory = benchmark.split_directory(root, endpoint)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "train_val.csv").write_text(train_val, encoding="utf-8")
     (directory / "test.csv").write_text(test, encoding="utf-8")
+    path = benchmark.archive_path(root)
+    with zipfile.ZipFile(path, "w") as archive:
+        for csv in (root / benchmark.ARCHIVE_ROOT).glob("*/*.csv"):
+            archive.write(csv, csv.relative_to(root))
+    monkeypatch.setattr(benchmark, "ARCHIVE_SHA256", sha256_file(path))
     return directory
 
 
@@ -50,9 +57,9 @@ def test_every_official_endpoint_maps_to_a_directory_the_archive_has():
     assert {e.tdc_name.lower() for e in official} == ARCHIVE_DIRECTORIES
 
 
-def test_the_split_is_read_with_the_published_rows_marked_as_the_holdout(tmp_path):
+def test_the_split_is_read_with_the_published_rows_marked_as_the_holdout(tmp_path, monkeypatch):
     endpoint = get_endpoint("dili")
-    write_split(tmp_path, endpoint)
+    write_split(tmp_path, endpoint, monkeypatch)
 
     split = benchmark.load_official_split(endpoint, tmp_path)
 
@@ -76,18 +83,61 @@ def test_a_missing_split_file_says_how_to_get_it(tmp_path):
         benchmark.load_official_split(get_endpoint("dili"), tmp_path)
 
 
-def test_a_label_that_is_not_a_number_is_refused(tmp_path):
+def test_a_label_that_is_not_a_number_is_refused(tmp_path, monkeypatch):
     endpoint = get_endpoint("dili")
-    write_split(tmp_path, endpoint, test="Drug_ID,Drug,Y\nDrug 4,CCN,not_a_number\n")
+    write_split(tmp_path, endpoint, monkeypatch, test="Drug_ID,Drug,Y\nDrug 4,CCN,not_a_number\n")
     with pytest.raises(InputDataError, match="is not a number"):
         benchmark.load_official_split(endpoint, tmp_path)
 
 
-def test_a_missing_column_is_named(tmp_path):
+def test_a_missing_column_is_named(tmp_path, monkeypatch):
     endpoint = get_endpoint("dili")
-    write_split(tmp_path, endpoint, test="Drug_ID,Drug\nDrug 4,CCN\n")
+    write_split(tmp_path, endpoint, monkeypatch, test="Drug_ID,Drug\nDrug 4,CCN\n")
     with pytest.raises(InputDataError, match="'Y'"):
         benchmark.load_official_split(endpoint, tmp_path)
+
+
+@pytest.mark.parametrize("file", ["train_val.csv", "test.csv"])
+def test_an_altered_extracted_file_is_refused_even_when_the_archive_is_intact(tmp_path, monkeypatch, file):
+    endpoint = get_endpoint("dili")
+    directory = write_split(tmp_path, endpoint, monkeypatch)
+    monkeypatch.setattr(benchmark, "official_endpoints", lambda: [endpoint])
+    assert benchmark.verified_endpoints(tmp_path) == [endpoint.key]
+    (directory / file).write_text(TEST.replace("CCN", "CCO"), encoding="utf-8")
+    with pytest.raises(InputDataError, match="differs from the verified archive"):
+        benchmark.load_official_split(endpoint, tmp_path)
+    assert benchmark.verified_endpoints(tmp_path) == []
+
+
+def test_an_altered_or_unreadable_archive_cannot_supply_provenance(tmp_path, monkeypatch):
+    endpoint = get_endpoint("dili")
+    write_split(tmp_path, endpoint, monkeypatch)
+    path = benchmark.archive_path(tmp_path)
+    path.write_bytes(b"damaged")
+    with pytest.raises(InputDataError, match="pinned archive digest"):
+        benchmark.load_official_split(endpoint, tmp_path)
+    monkeypatch.setattr(benchmark, "ARCHIVE_SHA256", sha256_file(path))
+    with pytest.raises(InputDataError, match="cannot read"):
+        benchmark.load_official_split(endpoint, tmp_path)
+    with pytest.raises(NetworkError, match="cannot read"):
+        benchmark.verified_endpoints(tmp_path)
+
+
+@pytest.mark.parametrize("label", ["nan", "inf", "-inf"])
+def test_a_nonfinite_regression_label_is_refused(tmp_path, monkeypatch, label):
+    endpoint = get_endpoint("caco2")
+    write_split(tmp_path, endpoint, monkeypatch, train_val=f"Drug_ID,Drug,Y\nDrug 1,CCO,{label}\n")
+    with pytest.raises(InputDataError, match="train_val.csv line 2.*not finite"):
+        benchmark.load_official_split(endpoint, tmp_path)
+
+
+def test_only_classification_requires_binary_labels(tmp_path, monkeypatch):
+    for key in ("caco2", "dili"):
+        endpoint = get_endpoint(key)
+        write_split(tmp_path, endpoint, monkeypatch, test="Drug_ID,Drug,Y\nDrug 4,CCN,-2.1\n")
+    with pytest.raises(InputDataError, match="test.csv line 2.*0 or 1"):
+        benchmark.load_official_split(get_endpoint("dili"), tmp_path)
+    assert benchmark.load_official_split(get_endpoint("caco2"), tmp_path).dataset.y[-1] == -2.1
 
 
 def test_an_archive_entry_that_would_escape_the_destination_is_refused(tmp_path):

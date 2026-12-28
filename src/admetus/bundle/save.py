@@ -5,24 +5,22 @@ Boosters are stored as LightGBM's own text format, not pickled. A pickled
 loading it under a different LightGBM is unreliable; the text format is the
 documented interchange format and stays readable.
 
-Everything else a prediction needs sits beside them in ``bundle.json``: the
-featurizer spec and its digest, the retained columns, the label transform and its
-floor, the output range, the calibrator, the decision threshold, the interval
-width and its measured coverage, the metrics with their confidence intervals, and
-where the data came from. Loading checks the digest and refuses a mismatch,
-because a model read against the wrong column space would predict confidently
-from the wrong features.
+The metadata in ``bundle.json`` records the feature space, fold settings,
+evaluation, and provenance. The retained columns live in ``columns.npz``.
+Loading checks their digest before using a booster.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 
+from admetus.bundle._replace import replace_bundle, stage_bundle
+from admetus.chem.featurizer import golden_fingerprint
+from admetus.errors import ModelError
 from admetus.train.trainer import TrainedModel
 from admetus.version import SCHEMA_VERSION, get_version
 
@@ -48,49 +46,33 @@ def _library_versions() -> dict[str, str]:
     }
 
 
-def golden_fingerprint(spec) -> str:
-    """Hash the fingerprint of three fixed molecules.
-
-    Stored so that an RDKit change which silently moves bit positions is caught at
-    load time, rather than producing confident nonsense.
-    """
-    import hashlib
-
-    from admetus.chem.featurizer import featurize_one
-
-    molecules = [
-        "CC(=O)Oc1ccccc1C(=O)O",
-        "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
-        "Cc1ccc(NC(=O)c2ccc(CN3CCN(C)CC3)cc2)cc1Nc1nccc(-c2cccnc2)n1",
-    ]
-    digest = hashlib.blake2b(digest_size=16)
-    for smiles in molecules:
-        indices, canonical, reason, _ = featurize_one(smiles, spec)
-        if indices is None:  # pragma: no cover - the fixtures always parse
-            raise RuntimeError(f"golden molecule failed to featurize: {reason}")
-        digest.update(canonical.encode())
-        digest.update(indices.tobytes())
-    return digest.hexdigest()
-
-
 def save(model: TrainedModel, directory: Path) -> Path:
     """Write a trained model to ``directory/<endpoint key>``.
 
-    The directory is replaced atomically: a new one is built alongside and swapped
-    in, so an interrupted write never leaves a half-bundle that looks complete.
+    Finish the new copy before moving the old directory aside for replacement.
 
     Returns:
         The bundle directory.
     """
-    directory = Path(directory)
-    target = directory / model.endpoint.key
-    staging = directory / f".{model.endpoint.key}.partial"
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
+    from admetus.bundle.load import verify
 
-    for index, booster in enumerate(model.boosters):
-        booster.save_model(str(staging / BOOSTER_PATTERN.format(index=index)), num_iteration=model.rounds)
+    target = Path(directory) / model.endpoint.key
+    try:
+        with stage_bundle(target, ".partial") as staging:
+            _write_bundle(model, staging)
+            ok, problems = verify(staging)
+            if not ok:
+                raise ModelError(f"refusing to save {target.name}: " + "; ".join(problems))
+            replace_bundle(staging, target)
+    except OSError as exc:
+        raise ModelError(f"could not save bundle at {target}: {exc}") from exc
+    return target
+
+
+def _write_bundle(model: TrainedModel, staging: Path) -> None:
+    """Write the ensemble, basis and record into the staging directory."""
+    for index, (booster, rounds) in enumerate(zip(model.boosters, model.fold_rounds, strict=True)):
+        booster.save_model(str(staging / BOOSTER_PATTERN.format(index=index)), num_iteration=rounds)
 
     np.savez_compressed(staging / COLUMNS_FILE, kept_indices=model.basis.kept.astype(np.int32))
 
@@ -120,7 +102,12 @@ def save(model: TrainedModel, directory: Path) -> Path:
         },
         "model": {
             "n_boosters": model.n_boosters,
+            "num_boost_rounds": list(model.fold_rounds),
+            # Keep both legacy summaries readable. Each fold has its own stopping
+            # point and, when tuned, its own params in cross_validation.per_fold.
             "num_boost_round": model.rounds,
+            "num_boost_round_aggregation": "max",
+            "params_fold": 0,
             "params": {k: v for k, v in model.params.items() if k != "num_threads"},
         },
         "transform": model.transform.to_dict(),
@@ -132,11 +119,6 @@ def save(model: TrainedModel, directory: Path) -> Path:
     (staging / BUNDLE_FILE).write_text(
         json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
     )
-
-    if target.exists():
-        shutil.rmtree(target)
-    staging.replace(target)
-    return target
 
 
 __all__ = [

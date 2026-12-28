@@ -1,22 +1,7 @@
-"""Typed access to the endpoint registry, and the rules that follow from dataset size.
+"""Typed access to the endpoint registry and its low-confidence flag.
 
-Several training choices are functions of how much data an endpoint actually has,
-so they are computed here rather than duplicated 29 times in the YAML:
-
-* which feature set to use, because 89,852 columns against a few hundred rows is
-  not a useful feature space;
-* how aggressively to prune rare and ubiquitous columns, since a fixed absolute
-  count means "present in 2.8% of molecules" at n=278 and "present in 0.06%" at
-  n=13,445;
-* how to split a fixed search budget between Optuna trials and repeated
-  cross-validation, because past a point extra trials buy only winner's curse;
-* whether to warn callers that a test set is too small to read confidently.
-
-Anything stored in the YAML overrides the computed value.
-
-The feature space is **not** one of these. Every endpoint gets the same one, as the
-reference implementation does; the rule that used to pick by dataset size, and the
-three measured overrides on top of it, were not asked for and are gone.
+The shipped endpoints share the same feature space. Dataset size affects
+the warning for small evaluations and the number of supported folds.
 """
 
 from __future__ import annotations
@@ -90,7 +75,7 @@ class Endpoint:
         base = get_spec()
         if tuple(self.standardize) == tuple(base.standardize):
             return base
-        # Datasets whose label describes the salt use a narrower pipeline.
+        # Allow a caller to construct a spec with custom standardization steps.
         return FeaturizerSpec(
             feature_set=base.feature_set,
             morgan_radius=base.morgan_radius,

@@ -26,8 +26,9 @@ from admetus.cli.options import (
 )
 from admetus.data import benchmark as bench
 from admetus.data import splits as bench_splits
+from admetus.data.protocol import report_status
 from admetus.data.registry import get_endpoint, official_endpoints
-from admetus.errors import AdmetusError, UsageError
+from admetus.errors import EXIT_NETWORK, AdmetusError, UsageError
 from admetus.logging import get_logger
 from admetus.train import tuning
 from admetus.train.official import run_endpoint
@@ -50,6 +51,8 @@ def _selected(endpoints: tuple[str, ...], select_all: bool):
             f"--all means the {len(official_endpoints())} endpoints of the official group."
         )
     chosen = [get_endpoint(key) for key in endpoints]
+    if len(set(endpoints)) != len(endpoints):
+        raise UsageError("each benchmark endpoint may be selected only once")
     outside = [e.key for e in chosen if not e.in_official_group]
     if outside:
         raise UsageError(
@@ -76,7 +79,7 @@ def fetch_command(ctx: click.Context, data_dir: Path | None, overwrite: bool, as
     def body() -> None:
         directory = Path(data_dir or default_data_dir())
         root = bench.fetch_archive(directory, overwrite=overwrite)
-        present = [e.key for e in official_endpoints() if (bench.split_directory(directory, e) / "test.csv").is_file()]
+        present = bench.verified_endpoints(directory)
         payload = {
             "ok": len(present) == len(official_endpoints()),
             "archive": str(bench.archive_path(directory)),
@@ -89,6 +92,9 @@ def fetch_command(ctx: click.Context, data_dir: Path | None, overwrite: bool, as
             emit(payload)
         else:
             click.echo(f"unpacked the published splits for {len(present)} endpoint(s) into {root}")
+        if not payload["ok"]:
+            click.echo("incomplete benchmark splits, run 'admetus benchmark fetch --overwrite'", err=True)
+            raise SystemExit(EXIT_NETWORK)
 
     run_guarded(body, as_json=as_json)
 
@@ -182,15 +188,13 @@ def run_command(
         # Reported, not requested. `complete_protocol` used to read the five seeds off
         # the command line, so a run that asked for five and completed two still
         # claimed the protocol was complete.
-        all_seeds_ran = bool(results) and all(r["n_seeds"] == len(bench.OFFICIAL_SEEDS) for r in results)
         payload = {
-            "ok": not failed and all(r["n_seeds"] == len(chosen_seeds) for r in results),
+            **report_status(results, failed, list(chosen_seeds)),
             "n_comparable": sum(1 for r in results if r["comparable_with_leaderboard"]),
             "protocol": "official benchmark group: published train_val/test split per endpoint",
             "archive_sha256": bench.ARCHIVE_SHA256,
             "seeds": list(chosen_seeds),
             "seeds_requested": len(chosen_seeds),
-            "complete_protocol": not failed and all_seeds_ran,
             "tuned_per_seed": tune,
             "time_budget_seconds_per_fold": budget if tune else None,
             "tuning_runs_per_endpoint": folds * len(chosen_seeds) if tune else 0,
@@ -208,7 +212,7 @@ def run_command(
         # A seed that did not complete is a failure of the request, whichever list it
         # landed in. Checking only the outer list reported ok:false and exited 0.
         short = [r for r in results if r["n_seeds"] != len(chosen_seeds)]
-        if failed or short:
+        if not payload["ok"]:
             for entry in short:
                 click.echo(
                     f"INCOMPLETE {entry['endpoint']}: {entry['n_seeds']} of "
