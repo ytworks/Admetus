@@ -30,6 +30,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from admetus.data.protocol import checked_result, report_status
+
 #: Settings every shard must agree on for their rows to belong in one table.
 SHARED_SETTINGS = (
     "protocol",
@@ -43,7 +45,8 @@ SHARED_SETTINGS = (
 def _load(paths: list[Path]) -> list[dict[str, Any]]:
     reports = []
     for path in paths:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        # Preserve older non-finite results as nulls so they cannot pass as scores.
+        payload = json.loads(path.read_text(encoding="utf-8"), parse_constant=lambda _: None)
         payload["_source"] = str(path)
         reports.append(payload)
     return reports
@@ -81,19 +84,17 @@ def merge(reports: list[dict[str, Any]]) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     for report in reports:
-        results.extend(report.get("results", []))
+        results.extend(checked_result(row) for row in report.get("results", []))
         failed.extend(report.get("failed", []))
 
-    n_seeds = len(reports[0].get("seeds") or [])
-    all_seeds_ran = bool(results) and all(r["n_seeds"] == n_seeds for r in results)
+    seeds = reports[0].get("seeds") or []
     merged = {
         key: reports[0].get(key) for key in SHARED_SETTINGS
     }
     merged.update({
-        "ok": not failed and all_seeds_ran,
+        **report_status(results, failed, seeds),
         "n_comparable": sum(1 for r in results if r.get("comparable_with_leaderboard")),
-        "seeds_requested": n_seeds,
-        "complete_protocol": not failed and all_seeds_ran,
+        "seeds_requested": len(seeds),
         "n_endpoints": len(results),
         "results": results,
         "failed": failed,

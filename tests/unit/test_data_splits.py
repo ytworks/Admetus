@@ -87,10 +87,15 @@ def test_folds_cover_every_training_row_exactly_once_as_validation():
 
 
 def test_folds_are_reduced_rather_than_abandoned_when_data_is_thin():
-    # 100 rows cannot fill five folds of 20, but can fill four... and three.
-    folds = cv_folds(100, n_splits=5)
-    assert 3 <= len(folds) <= 5
-    assert min(f.test.size for f in folds) >= MIN_FOLD_ROWS - 1
+    folds = cv_folds(5 * MIN_FOLD_ROWS - 1, n_splits=5)
+    assert len(folds) == 4
+    assert min(f.test.size for f in folds) >= MIN_FOLD_ROWS
+
+
+@pytest.mark.parametrize("n_splits", [-1, 0, 1, 2])
+def test_too_few_requested_folds_names_the_bad_argument(n_splits):
+    with pytest.raises(InputDataError, match=f"n_splits must be at least 3, got {n_splits}"):
+        cv_folds(1000, n_splits=n_splits)
 
 
 def test_too_little_data_is_refused_not_fudged():

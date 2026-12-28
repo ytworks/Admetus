@@ -52,14 +52,14 @@ def test_a_seed_count_outside_the_protocol_is_refused(runner, seeds):
     assert f"between 1 and {len(OFFICIAL_SEEDS)}" in result.output
 
 
-def test_a_missing_split_file_is_reported_per_endpoint(runner, tmp_path):
+def test_a_missing_split_file_is_reported_per_endpoint(runner, tmp_path, monkeypatch):
     """One endpoint without its split must not abort the others.
 
     Reading ``stdout`` rather than the combined output is part of the check: logs go
     to standard error so that ``--json`` leaves standard output parseable, and this
     command logs the failure as it happens.
     """
-    write_split(tmp_path, get_endpoint("dili"))
+    write_split(tmp_path, get_endpoint("dili"), monkeypatch)
     result = runner.invoke(
         cli,
         [
@@ -73,9 +73,9 @@ def test_a_missing_split_file_is_reported_per_endpoint(runner, tmp_path):
     assert "admetus benchmark fetch" in payload["failed"][0]["error"]
 
 
-def test_the_report_says_whether_the_protocol_was_complete(runner, tmp_path):
+def test_the_report_says_whether_the_protocol_was_complete(runner, tmp_path, monkeypatch):
     """A mean over fewer than five seeds is not the leaderboard's number."""
-    write_split(tmp_path, get_endpoint("dili"))
+    write_split(tmp_path, get_endpoint("dili"), monkeypatch)
     result = runner.invoke(
         cli,
         [
@@ -91,14 +91,14 @@ def test_the_report_says_whether_the_protocol_was_complete(runner, tmp_path):
     assert payload["failed"] or payload["results"]
 
 
-def test_complete_protocol_is_what_ran_not_what_was_asked_for(runner, tmp_path):
+def test_complete_protocol_is_what_ran_not_what_was_asked_for(runner, tmp_path, monkeypatch):
     """It used to compare the request with five, and never the outcome.
 
     Asking for all five seeds and completing none of them reported
     ``complete_protocol: true``, which is the one field a caller reads to decide
     whether a number is comparable with the leaderboard.
     """
-    write_split(tmp_path, get_endpoint("dili"))
+    write_split(tmp_path, get_endpoint("dili"), monkeypatch)
     result = runner.invoke(
         cli,
         [
@@ -116,13 +116,13 @@ def test_complete_protocol_is_what_ran_not_what_was_asked_for(runner, tmp_path):
     assert payload["ok"] is False
 
 
-def test_the_budget_is_reported_per_fold_with_the_number_of_runs_it_buys(runner, tmp_path):
+def test_the_budget_is_reported_per_fold_with_the_number_of_runs_it_buys(runner, tmp_path, monkeypatch):
     """`--time-budget` caps one fold, and every fold of every seed is tuned.
 
     Reported as `time_budget_seconds`, it read as the cost of the whole endpoint; at
     3 folds and 5 seeds the wall clock is fifteen times that.
     """
-    write_split(tmp_path, get_endpoint("dili"))
+    write_split(tmp_path, get_endpoint("dili"), monkeypatch)
     result = runner.invoke(
         cli,
         [
@@ -133,3 +133,48 @@ def test_the_budget_is_reported_per_fold_with_the_number_of_runs_it_buys(runner,
     payload = json.loads(result.stdout)
     assert payload["time_budget_seconds_per_fold"] == 30
     assert payload["tuning_runs_per_endpoint"] == 3 * 5
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]])
+def test_fetch_incomplete_splits_is_a_download_failure(runner, tmp_path, monkeypatch, flags):
+    from admetus.data import benchmark
+    from admetus.errors import EXIT_NETWORK
+
+    monkeypatch.setattr(benchmark, "fetch_archive", lambda directory, overwrite: directory)
+    monkeypatch.setattr(benchmark, "verified_endpoints", lambda directory: ["dili"])
+    result = runner.invoke(cli, ["benchmark", "fetch", "--data-dir", str(tmp_path), *flags])
+    assert result.exit_code == EXIT_NETWORK
+    if flags:
+        assert json.loads(result.stdout)["ok"] is False
+
+
+def test_five_successful_seeds_on_one_endpoint_are_a_partial_protocol(runner, monkeypatch):
+    from admetus.cli import cmd_benchmark
+    from admetus.train.official import OfficialResult, SeedRun
+
+    runs = [SeedRun(seed, 0.8, 10, 50, 1.0, n_test_published=10) for seed in OFFICIAL_SEEDS]
+    result = OfficialResult("dili", "auroc", runs)
+    monkeypatch.setattr(cmd_benchmark.bench, "load_official_split", lambda *args: object())
+    monkeypatch.setattr(cmd_benchmark, "run_endpoint", lambda *args, **kwargs: result)
+    response = runner.invoke(cli, ["benchmark", "run", "--endpoint", "dili", "--json"])
+    assert response.exit_code == 0
+    payload = json.loads(response.stdout)
+    assert payload["ok"] and payload["n_comparable"] == 1
+    assert payload["complete_protocol"] is False
+    duplicate = OfficialResult("dili", "auroc", runs[:-1] + [runs[0]])
+    assert not duplicate.comparable and duplicate.why_not_comparable
+
+
+def test_undefined_primary_score_is_a_failed_seed(monkeypatch):
+    from types import SimpleNamespace
+
+    from admetus.train import official
+
+    model = SimpleNamespace(test_metrics={"spearman": float("nan")})
+    monkeypatch.setattr(official, "train_endpoint", lambda *args, **kwargs: model)
+    split = SimpleNamespace(dataset=None, holdout=None)
+    result = official.run_endpoint(get_endpoint("vdss"), split, seeds=(1,))
+    assert result.runs == []
+    assert result.failures[0]["seed"] == 1
+    assert not result.comparable
+    assert json.dumps(result.to_dict(), allow_nan=False)

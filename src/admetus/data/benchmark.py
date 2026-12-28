@@ -27,6 +27,11 @@ registry have no published split, and asking for one raises rather than inventin
 from __future__ import annotations
 
 import csv
+import hashlib
+import io
+import math
+import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,8 +39,8 @@ import numpy as np
 
 from admetus.data.download import fetch, sha256_file
 from admetus.data.loader import Dataset
-from admetus.data.registry import Endpoint
-from admetus.errors import InputDataError, UsageError
+from admetus.data.registry import Endpoint, official_endpoints
+from admetus.errors import InputDataError, NetworkError, UsageError
 from admetus.logging import get_logger
 
 log = get_logger("data.benchmark")
@@ -50,6 +55,7 @@ ARCHIVE_FILE = "admet_group.zip"
 
 #: Directory the archive unpacks into.
 ARCHIVE_ROOT = "admet_group"
+SPLIT_FILES = ("train_val.csv", "test.csv")
 
 #: The seeds the leaderboard's protocol uses. Five runs, mean and standard
 #: deviation reported, which is why a single run is not a comparable number.
@@ -125,14 +131,66 @@ def fetch_archive(directory: Path, overwrite: bool = False) -> Path:
     return root
 
 
-def _read_split_file(path: Path) -> tuple[list[str], list[str], list[float]]:
-    """Read one ``train_val.csv`` or ``test.csv``."""
-    if not path.is_file():
+def _verified_archive(directory: Path) -> tuple[zipfile.ZipFile, str]:
+    """Open the exact bytes we hashed, even if a fetch replaces the file later."""
+    path = archive_path(directory)
+    try:
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != ARCHIVE_SHA256:
+            raise InputDataError(
+                f"{path} does not match the pinned archive digest. Run 'admetus benchmark fetch --overwrite'."
+            )
+        return zipfile.ZipFile(io.BytesIO(data)), digest
+    except (OSError, zipfile.BadZipFile) as exc:
         raise InputDataError(
-            f"the published split file is missing: {path}. "
-            "Run 'admetus benchmark fetch' to download and unpack the archive."
+            f"cannot read {path}: {exc}. Run 'admetus benchmark fetch --overwrite'."
+        ) from exc
+
+
+def _verified_file(directory: Path, path: Path, archive: zipfile.ZipFile) -> bytes:
+    """Compare an extracted CSV with its member in the verified archive."""
+    try:
+        data = path.read_bytes()
+        expected = archive.read(path.relative_to(directory).as_posix())
+    except (OSError, KeyError, EOFError, zipfile.BadZipFile, zlib.error) as exc:
+        raise InputDataError(
+            f"cannot read the published split file {path}: {exc}. Run 'admetus benchmark fetch --overwrite'."
+        ) from exc
+    if data != expected:
+        raise InputDataError(
+            f"{path} differs from the verified archive. Run 'admetus benchmark fetch --overwrite'."
         )
-    with path.open("r", encoding="utf-8", newline="") as handle:
+    return data
+
+
+def verified_endpoints(directory: Path) -> list[str]:
+    """List the endpoints with both published files intact after a fetch."""
+    try:
+        archive, _ = _verified_archive(directory)
+    except InputDataError as exc:
+        raise NetworkError(str(exc)) from exc
+    present = []
+    with archive:
+        for endpoint in official_endpoints():
+            base = split_directory(directory, endpoint)
+            try:
+                for name in SPLIT_FILES:
+                    _verified_file(directory, base / name, archive)
+            except InputDataError as exc:
+                log.warning("%s: %s", endpoint.key, exc)
+            else:
+                present.append(endpoint.key)
+    return present
+
+
+def _read_split_file(path: Path, data: bytes, task: str) -> tuple[list[str], list[str], list[float]]:
+    """Parse the same bytes that passed the archive comparison."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InputDataError(f"{path} is not a UTF-8 CSV: {exc}") from exc
+    with io.StringIO(text, newline="") as handle:
         reader = csv.DictReader(handle)
         header = reader.fieldnames or []
         for column in (ID_COLUMN, SMILES_COLUMN, LABEL_COLUMN):
@@ -147,6 +205,10 @@ def _read_split_file(path: Path) -> tuple[list[str], list[str], list[float]]:
                 label = float(text)
             except ValueError:
                 raise InputDataError(f"{path.name} line {number}: label {text!r} is not a number") from None
+            if not math.isfinite(label):
+                raise InputDataError(f"{path.name} line {number}: label {text!r} is not finite")
+            if task == "classification" and label not in (0, 1):
+                raise InputDataError(f"{path.name} line {number}: classification label {text!r} must be 0 or 1")
             ids.append(row[ID_COLUMN] or f"row{number}")
             smiles.append(row[SMILES_COLUMN])
             labels.append(label)
@@ -176,8 +238,14 @@ def load_official_split(endpoint: Endpoint, directory: Path) -> OfficialSplit:
             "'admetus evaluate'."
         )
     base = split_directory(directory, endpoint)
-    train_ids, train_smiles, train_y = _read_split_file(base / "train_val.csv")
-    test_ids, test_smiles, test_y = _read_split_file(base / "test.csv")
+    archive, digest = _verified_archive(directory)
+    with archive:
+        train, test = [
+            _read_split_file(path, _verified_file(directory, path, archive), endpoint.task)
+            for path in (base / name for name in SPLIT_FILES)
+        ]
+    train_ids, train_smiles, train_y = train
+    test_ids, test_smiles, test_y = test
 
     ids = train_ids + test_ids
     smiles = train_smiles + test_smiles
@@ -194,7 +262,7 @@ def load_official_split(endpoint: Endpoint, directory: Path) -> OfficialSplit:
         provenance={
             "source": "official benchmark group split archive",
             "archive": ARCHIVE_FILE,
-            "archive_sha256": ARCHIVE_SHA256,
+            "archive_sha256": digest,
             "dataset_directory": endpoint.tdc_name.lower(),
             "n_train_val": len(train_smiles),
             "n_test": len(test_smiles),
@@ -225,4 +293,5 @@ __all__ = [
     "fetch_archive",
     "load_official_split",
     "split_directory",
+    "verified_endpoints",
 ]

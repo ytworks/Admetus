@@ -100,10 +100,12 @@ def cv_folds(n_rows: int, n_splits: int = DEFAULT_FOLDS) -> list[Split]:
     array is passed, so the caller maps them back itself.
 
     Raises:
-        InputDataError: Not enough rows for three scorable folds.
+        InputDataError: Fewer than three folds requested or too few rows to score them.
     """
     from sklearn.model_selection import KFold
 
+    if n_splits < 3:
+        raise InputDataError(f"n_splits must be at least 3, got {n_splits}")
     if n_rows < 3 * MIN_FOLD_ROWS:
         raise InputDataError(
             f"{n_rows} training row(s) cannot support three folds of at least "
@@ -112,12 +114,7 @@ def cv_folds(n_rows: int, n_splits: int = DEFAULT_FOLDS) -> list[Split]:
         )
 
     requested = n_splits
-    for candidate in range(n_splits, 2, -1):
-        if n_rows // candidate >= MIN_FOLD_ROWS:
-            n_splits = candidate
-            break
-    else:  # pragma: no cover - the guard above already covers this
-        raise InputDataError(f"{n_rows} training row(s) cannot support three folds")
+    n_splits = min(requested, n_rows // MIN_FOLD_ROWS)
 
     if n_splits != requested:
         from admetus.logging import get_logger

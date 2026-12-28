@@ -133,7 +133,9 @@ class OfficialResult:
         for a result whose test set was not fully scored.
         """
         return (
-            len(self.runs) == self.n_seeds_requested
+            not self.failures
+            and sorted(r.seed for r in self.runs) == list(OFFICIAL_SEEDS)
+            and all(np.isfinite(r.score) for r in self.runs)
             and self.n_seeds_requested == len(OFFICIAL_SEEDS)
             and all(r.scored_every_published_row for r in self.runs)
         )
@@ -149,6 +151,10 @@ class OfficialResult:
             )
         if len(self.runs) != self.n_seeds_requested:
             reasons.append(f"{len(self.runs)} of {self.n_seeds_requested} seed(s) completed")
+        elif self.failures or sorted(r.seed for r in self.runs) != list(OFFICIAL_SEEDS):
+            reasons.append("the official seeds did not each complete exactly once")
+        if not np.isfinite(self.scores).all():
+            reasons.append("a primary score was not finite")
         short = [r for r in self.runs if not r.scored_every_published_row]
         if short:
             worst = min(short, key=lambda r: r.n_test)
@@ -211,7 +217,7 @@ def run_endpoint(
         seeds: Seeds to run. The protocol's own are 1 to 5.
         folds: Cross-validation folds inside the training portion.
         tune: Tune hyperparameters within each seed's run.
-        time_budget: Wall-clock cap for tuning one seed, in seconds.
+        time_budget: Wall-clock cap for tuning one fold, in seconds.
         num_threads: LightGBM threads.
         work_dir: Where each seed's tuning study is kept, so a long run resumes.
             The models themselves are not saved: the protocol reports a score, and
@@ -243,6 +249,11 @@ def run_endpoint(
             failures.append({"seed": seed, "error": str(exc)})
             continue
         score = float(model.test_metrics[endpoint.metric])
+        if not np.isfinite(score):
+            error = f"{endpoint.metric} is not finite on the published test rows"
+            log.error("%s seed %d: %s", endpoint.key, seed, error)
+            failures.append({"seed": seed, "error": error})
+            continue
         trials = (model.cv_record or {}).get("n_trials")
         runs.append(
             SeedRun(

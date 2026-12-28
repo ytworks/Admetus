@@ -29,14 +29,17 @@ def tables():
     return module
 
 
-def _bundle(directory: Path, key: str, split: str, oof: float, held: float) -> None:
+def _bundle(directory: Path, key: str, split: str, oof: float, held: float, *, legacy: bool = False) -> None:
     """The fields the generator reads, and nothing else."""
     path = directory / key
     path.mkdir(parents=True, exist_ok=True)
+    cv = {"pooled_oof_score": oof}
+    if not legacy:
+        cv["pooled_oof_method"] = "raw"
     (path / "bundle.json").write_text(
         json.dumps({
             "provenance": {"split": split},
-            "cross_validation": {"pooled_oof_score": oof},
+            "cross_validation": cv,
             "metrics": {"primary": {"value": held, "ci_low": held - 0.05, "ci_high": held + 0.05, "n": 100}},
         }),
         encoding="utf-8",
@@ -90,3 +93,14 @@ def test_the_direction_of_the_gap_follows_the_metric(tables, tmp_path):
     # And the other way round.
     _bundle(tmp_path, "caco2", "random, 20% held out, seed 0", oof=0.34, held=0.31)
     assert tables.oof_comparison(tmp_path)["n_flattering"] == 0
+
+
+def test_legacy_oof_scores_are_excluded_without_dropping_held_out_metrics(tables, tmp_path):
+    _bundle(tmp_path, "caco2", "random", oof=0.1, held=0.31, legacy=True)
+    assert "| `caco2` | regression | mae | 0.3100 |" in tables.held_out_table(tmp_path)
+    assert tables.oof_comparison(tmp_path)["n"] == 0
+    _bundle(tmp_path, "dili", "random", oof=0.65, held=0.7)
+    comparison = tables.oof_comparison(tmp_path)
+    assert comparison["n"] == 1
+    assert comparison["n_flattering"] == 0
+    assert "1 bundle(s) excluded without a raw pooling marker" in comparison["sentence"]
