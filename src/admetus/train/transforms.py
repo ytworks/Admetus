@@ -1,19 +1,9 @@
-"""Label transforms for regression endpoints.
+"""Label transformations for offline regression experiments.
 
-Four endpoints are published on a linear scale that spans several decades with a
-heavy right tail: volume of distribution (0.01 to 700 L/kg), half-life (0.065 to
-1200 hours) and the two intrinsic clearance assays. Fitting squared error on that
-scale lets a handful of extreme compounds dominate the loss, and the bulk of the
-data ends up poorly ranked.
-
-Training in log space changes the weighting, not the metric. All four are scored
-by Spearman correlation, which is rank-based and therefore identical in either
-space, so the transform is free.
-
-The clearance assays reach the limit of quantification, so ``log10(0)`` is a real
-risk rather than a hypothetical. :class:`Log10Safe` floors at half the smallest
-positive value in the training set and records that floor in the bundle, so
-inference reproduces training exactly.
+Production training uses identity. In experiments, Log10Safe floors labels
+at half the smallest positive value of the fold's training rows. Validation
+labels never determine the floor. Each fold's predictions are converted to
+the published units before computing the ensemble mean.
 """
 
 from __future__ import annotations
