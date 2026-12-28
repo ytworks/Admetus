@@ -74,10 +74,9 @@ admetus predict -i compounds.csv -o predicted.csv --all
   first prediction fails with a `dlopen` error that explains nothing. `admetus doctor` names the
   fix.
 - macOS (arm64 or x86_64) or Linux (amd64 or arm64)
-- Memory is set by how many bundles are loaded, not by how many rows are predicted: a run over all
-  29 endpoints peaked at 778 MiB resident for 9,982 molecules and at 686 MiB for 3, and a run over
-  one endpoint at 234 MiB. Measured, with the host and the command, in
-  [docs/benchmark.md](docs/benchmark.md).
+- Memory depends on the number of models and workers. Across 29 endpoints, peak sampled
+  RSS was 661 MiB for 3 inputs and 1,469 MiB for 9,982 including workers. For 1,000 inputs
+  on `dili` alone it was 230 MiB. See [docs/benchmark.md](docs/benchmark.md).
 - Disk: the 29 published bundles are 42 MB to download and about 200 MB installed.
 
 ## Installation
@@ -182,18 +181,20 @@ admetus data fetch --endpoint dili
 admetus train --endpoint dili --time-budget 600
 ```
 
-Train every endpoint. This takes hours, skips endpoints that already have a model, and resumes.
+Train every endpoint. Existing bundles are skipped if they pass verification, including
+the golden fingerprint. Use `--force` to retrain an installed model.
 
 ```bash
 admetus train --all --time-budget 900
 ```
 
-Resuming reuses a study's trials only while they can be shown to belong to the same folds. A
-study is named after the settings its trials depend on, and one of those -- the fold signature --
-was corrected to identify folds by dataset row rather than by position. A run interrupted before
-that change therefore tunes from zero once, and says so in a warning naming how many trials it
-left behind; they are not adopted, because the old name cannot establish which partition it
-measured.
+Resuming reuses trials only when the training SMILES and labels, their order, folds, seed,
+feature specification and golden fingerprint agree with the study. Older trials remain on
+disk. When their identity cannot be verified, training starts a new study and logs a warning.
+
+In new bundles, `model.num_boost_rounds` lists the stopping points in fold order.
+For compatibility, `model.num_boost_round` is their maximum and `model.params` describes
+fold 0. See `cross_validation.per_fold` for the tuned parameters of each fold.
 
 Run the official protocol, which trains on the benchmark group's own published split and scores
 its test set once per seed. The number this reports is the one comparable with the leaderboard;
@@ -287,16 +288,27 @@ rewriting a command line: `ADMETUS_MODELS_DIR`, `ADMETUS_DATA_DIR`, `ADMETUS_CAC
 ## Output columns
 
 Two columns per endpoint, appended at the end of the row, and one `admetus_error` column for the
-file. `admetus predict --all` therefore adds 58 prediction columns and one error column.
+file. `admetus predict --all` selects installed endpoints in registry order. With all 29
+installed it adds 58 prediction columns and one error column. An empty installation makes
+both `predict --all` and `models list` exit 3, including in JSON mode.
 
 | Column | Meaning |
 |---|---|
 | `<key>` | The prediction: the mean across the fold models. LightGBM's own probability for classification, **not** calibrated, or a value on the published scale for regression |
-| `<key>_ens_sd` | Disagreement across the fold ensemble. On a log-scale endpoint this is named `<key>_sd_log10`, because a standard deviation of log values is not a standard deviation in the published unit |
+| `<key>_ens_sd` | Standard deviation across fold predictions, on the same scale as the prediction |
 | `admetus_error` | Why a molecule could not be used. Empty when it could |
 
-`--column-prefix` namespaces everything, which makes a collision with your own columns
-impossible.
+Use `--column-prefix` to namespace the added columns. Inline JSON requires unique column
+names after collision handling. To preserve duplicate headers, write CSV with `-o`.
+
+In the prediction report, `n_unique_raw` counts distinct input strings, including failures.
+`n_unique_canonical` counts distinct canonical SMILES successfully featurized across the file.
+`n_featurized` counts successful computations, including repeats after cache eviction.
+`n_predicted` counts output rows with predictions per endpoint. With `--smiles`, `input` is
+`null`. Large distinct counts may use temporary disk space.
+
+By default, prediction creates workers only when a chunk has at least 2,000 distinct uncached
+inputs. A positive `--jobs` overrides `ADMETUS_JOBS` and automatic selection.
 
 `<key>_ens_sd` is deliberately not called a confidence. It measures how much the fold models
 disagree, which is only one component of uncertainty and, for classification, is largely a function
@@ -426,6 +438,10 @@ subset of endpoints each, and the reports merged.
 python scripts/merge_benchmark_reports.py shard-1.json shard-2.json shard-3.json -o official.json
 ```
 
+A successful subset has `ok: true`. Only a run covering all 22 official endpoints with all
+five seeds completed has `complete_protocol: true`. Comparability also requires every test row
+of the endpoint to be scored.
+
 The merge refuses two reports that scored the same endpoint, because picking one of two
 measurements is the one thing this project will not do with a number, and it refuses shards whose
 seeds, tuning flag, per-fold budget or split-archive digest disagree.
@@ -447,9 +463,10 @@ Four things to read with this table:
   split of the full dataset would put the official test compounds inside the search, which is the
   comparison the protocol exists to prevent.
 
-Regenerate both tables with `python scripts/benchmark_tables.py --models-dir models`, which reads
-the bundles rather than being typed into: the two READMEs have to carry the same numbers and CI
-compares every numeric cell.
+Regenerate both tables with
+`python scripts/benchmark_tables.py --models-dir models --official docs/official-protocol-report.json`.
+The script reads the bundles and the saved official report. CI compares every numeric cell
+between the two READMEs.
 
 ### How to read these
 
@@ -460,15 +477,15 @@ compares every numeric cell.
 - The held-out column is a held-out-**row** score, not a held-out-molecule score. Nothing is
   deduplicated, so a molecule published twice can sit on both sides: 26 of Caco-2's 182 test
   rows share a feature vector with a training row.
-- A cross-validation score is not performance, and the two disagree at all 29 endpoints. The
-  pooled out-of-fold score is the more favourable of the two at 6 of them -- by 0.1847 on
-  `cyp2d6_substrate`, 0.7128 out of fold against 0.5282 held out -- and the less favourable at
-  the other 23, with a median absolute gap of 0.028. It is the pessimistic one more often
-  because it is one booster per row, while the shipped prediction is the mean of all three.
-  Either way it selected the model, so it is recorded as biased and reported nowhere.
+- Validation rows influence tuning and early stopping, so the pooled out-of-fold score is a
+  biased diagnostic. The original regression bundles adjusted these predictions using
+  validation labels. The adjustment has been removed. Published held-out scores are unaffected.
 
 The engineering measurements -- featurization cost, throughput and memory -- are in
 [docs/benchmark.md](docs/benchmark.md).
+The [training experiments](docs/training-comparison.md) compare log transforms, classification
+metrics and duplicate handling on the official splits. These experiments leave the published
+models unchanged.
 
 ## Configuration
 
@@ -496,11 +513,13 @@ a point estimate (`low_confidence`).
   find better parameters at some endpoints; the published bundles are what that budget reached.
 - **2D only.** No conformer generation, so stereochemistry is invisible to the model. Enantiomers
   receive identical predictions.
-- **The held-out score is a held-out-row score, not an unseen-structure score.** Rows are split as
-  published, duplicates and all, as the reference implementation does. So a molecule can appear on
-  both sides: on Caco-2 at seed 0, **26 of the 182 test rows have a feature vector identical to a
-  training row**. Read the number as "how well it does on rows it was not fitted on", which is
-  what the reference measures, and not as "how well it does on chemistry it has never seen".
+- **Structures can occur on both sides of the random split.** At seed 0, the canonical SMILES
+  of 58 of 243 `clearance_hepatocyte` test rows (23.9%) and 19 of 408 `bbb` test rows (4.7%)
+  also occur in training. Identical feature vectors are more common, with 63 and 25 matches
+  respectively, and 26 of 182 for Caco-2. Reproduce with `python scripts/holdout_overlap.py`.
+- **Regression predictions are unconstrained.** Clearance and volume predictions can be
+  negative and plasma protein binding can exceed 100%. The individual `ppbr` data are filtered
+  to humans. The official split includes multiple species.
 - **No applicability-domain flag.** Nothing in the output says whether a molecule resembles the
   training set, so a caller working outside drug-like chemistry has to judge that themselves.
 - **No prediction intervals.** `<key>_ens_sd` is a disagreement measure, not an error bar.

@@ -1,14 +1,8 @@
 """SMILES standardization.
 
-Both fingerprint blocks are blind to some differences that SMILES can express:
-Morgan runs with ``useChirality=False`` and the pharmacophore signature is purely
-topological. Standardization makes that blindness explicit and consistent instead
-of accidental, so the same compound written two ways lands on the same bits.
-
-The pipeline is configurable per dataset because it is not always harmless. For
-aqueous solubility, for instance, the measured value belongs to the salt, so
-replacing a salt with its largest organic fragment trains on a label that
-describes a different chemical species. Datasets like that omit that step.
+Production featurization passes the spec's empty step sequence. It parses
+and canonicalizes structures while retaining salts, charges and fragments.
+Callers of this module can explicitly request additional transformations.
 
 Nothing here ever substitutes a different molecule for one that fails to parse.
 A failure returns ``None`` with a reason, and the caller reports it.

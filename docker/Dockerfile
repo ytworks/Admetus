@@ -2,8 +2,8 @@
 
 # Admetus: ADMET property prediction from SMILES.
 #
-#   docker run --rm -v "$PWD:/data" ghcr.io/ytworks/admetus endpoints
-#   docker run --rm -v "$PWD:/data" ghcr.io/ytworks/admetus \
+#   docker run --rm -v "$PWD:/data" admetus endpoints
+#   docker run --rm -v "$PWD:/data" -v "$PWD/models:/models" admetus \
 #       predict -i /data/in.csv -o /data/out.csv --endpoint dili
 #
 # Two stages so the wheel-building toolchain does not ship. The runtime stage

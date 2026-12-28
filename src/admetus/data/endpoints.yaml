@@ -1,6 +1,6 @@
 # The endpoint registry: one entry per public dataset Admetus trains a model on.
 #
-# 29 endpoints. The first 22 (in_official_group: true) are the datasets of the
+# 29 endpoints. The 22 marked in_official_group: true are the datasets of the
 # Therapeutics Data Commons ADMET benchmark group, so their numbers can be
 # compared with the published leaderboard. The remaining 7 are additional public
 # ADMET datasets from the same source.
@@ -25,9 +25,8 @@
 #   expected_rows       Row count after normalization. Verified at fetch time.
 #   notes               Why anything unusual above is the way it is.
 #
-# Defaults that are computed rather than stored: the pruning band, the search budget
-# and low_confidence all follow from the training set size (see registry.py). The
-# feature space does not: every endpoint gets the same one.
+# The low_confidence warning depends on dataset size. All shipped models
+# share one feature space and receive all its columns.
 
 schema_version: 1
 
@@ -111,9 +110,8 @@ endpoints:
     in_official_group: true
     expected_rows: 9982
     notes: >-
-      largest_fragment is omitted deliberately. Aqueous solubility is measured on
-      the salt, so replacing a salt with its largest organic fragment would train
-      on a label describing a different chemical species.
+      Aqueous solubility can depend on the salt. All endpoints retain every
+      fragment of the published structure.
     description: Aqueous solubility.
 
   - key: bbb
@@ -138,12 +136,10 @@ endpoints:
     in_official_group: true
     expected_rows: 1614
     notes: >-
-      The published file carries several species. Only human rows are used, which
-      is also what the benchmark group does. The target is bounded at 0-100 but
-      predictions are NOT clamped: the reference implementation reports the raw
-      ensemble mean, so a value slightly outside the range is possible and has been
-      observed (103.1% for CHEMBL1818187). Clamp it yourself if your caller needs
-      the bound.
+      Training filters the individual dataset to human measurements. The
+      official split contains multiple species and has no species column.
+      The target is bounded at 0-100 but the raw ensemble mean may fall
+      outside that range.
     description: Plasma protein binding rate.
 
   - key: vdss

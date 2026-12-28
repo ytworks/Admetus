@@ -224,12 +224,8 @@ def load(endpoint: Endpoint, directory: Path, verify_digest: bool = True) -> Dat
     if n_short_row:
         log.warning("%s: skipped %d row(s) with too few fields", endpoint.key, n_short_row)
 
-    # Rows are kept as published. Collapsing duplicate structures -- taking the
-    # median for regression, dropping groups whose labels disagree -- was an
-    # addition: the reference implementation builds its library row by row and
-    # splits whatever that gives. Two rows with the same structure now land where
-    # the random split puts them, which is also what the published benchmark does
-    # with its own splits.
+    # Preserve duplicate rows. A random holdout may put the same structure
+    # on both sides. The official protocol reads its own published partition.
     dataset = Dataset(
         key=endpoint.key,
         ids=ids,
