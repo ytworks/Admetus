@@ -5,17 +5,11 @@ lock throughout and threads give no speedup at all. Processes do.
 
 Three things make the difference between a pool that helps and one that hurts:
 
-* **One pool per run, not one per chunk.** Starting a worker costs 1.5 to 3.5
-  seconds, almost all of it importing RDKit and building the signature
-  scaffolding. Measured over 1,200 molecules, nine workers reached 848
-  molecules per second including that startup.
-* **Batches, not molecules.** A task of 64 molecules is several seconds of work
-  against about a millisecond of inter-process overhead.
-* **Scatter by index, not ordered iteration.** Six of the ten cores on the
-  development machine are efficiency cores running this work at roughly 40% of a
-  performance core, so completion order is uneven. Results carry their own
-  indices and are placed into a preallocated list, which makes output order
-  independent of completion order by construction.
+* Reuse a pool across chunks to amortize the cost of importing RDKit and
+  building the signature scaffolding.
+* Batch molecules to share the inter-process overhead.
+* Scatter by index. Batches finish at different times, so results carry their
+  own indices to keep output in input order.
 
 Workers return set-bit indices rather than assembled matrices, which halves what
 crosses the pipe: the data array is all ones and is recreated on the other side.
@@ -50,11 +44,11 @@ _WORKER_SPEC: FeaturizerSpec | None = None
 def resolve_jobs(requested: int | None, n_molecules: int) -> int:
     """Decide how many worker processes to use.
 
-    Honours a cgroup CPU limit where the interpreter exposes one, so a container
-    does not oversubscribe.
+    A positive request takes precedence. Automatic selection considers the
+    actual number of molecules to featurize and the CPUs available.
     """
     if requested is not None and requested > 0:
-        return 1 if n_molecules < IN_PROCESS_THRESHOLD and requested > 1 else requested
+        return requested
     if n_molecules < IN_PROCESS_THRESHOLD:
         return 1
     count = getattr(os, "process_cpu_count", None)
@@ -114,9 +108,12 @@ class BatchResult:
     changed: list[bool]
 
 
-def _featurize_batch(batch: Batch) -> BatchResult:
-    """Featurize one batch inside a worker."""
-    spec = _WORKER_SPEC
+def _featurize_batch(batch: Batch, spec: FeaturizerSpec | None = None) -> BatchResult:
+    """Use the caller's spec locally or the initializer's spec in a child."""
+    if spec is None:
+        spec = _WORKER_SPEC
+    if spec is None:
+        raise RuntimeError("featurization worker was not initialized")
     indices: list[np.ndarray | None] = []
     canonical: list[str | None] = []
     reasons: list[str | None] = []
@@ -161,8 +158,6 @@ class Featurizer:
                 processes=self.jobs, initializer=_init_worker, initargs=(self.spec,)
             )
             log.debug("started %d worker process(es)", self.jobs)
-        else:
-            _init_worker(self.spec)
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -181,19 +176,8 @@ class Featurizer:
 
         batches = make_batches(smiles, self.batch_size)
         if self._pool is None:
-            # The in-process path keeps its spec in a module global, which the
-            # worker pool path needs because a spawned process cannot inherit it.
-            # That makes the global shared by every in-process featurizer alive at
-            # once, so two of them -- one per feature space, which is what a run
-            # spanning all 29 endpoints needs -- would each use whichever spec was
-            # prepared last, and silently featurize into the wrong column space.
-            # Re-preparing here makes the spec this object's own rather than the
-            # most recent one's, and it is nearly free: the factories it builds are
-            # cached in pharm2d, which holds more of them than there are feature
-            # spaces, so alternating between two specs per chunk hits the cache.
-            if _WORKER_SPEC is not self.spec:
-                _init_worker(self.spec)
-            results = (_featurize_batch(b) for b in batches)
+            # Keep the caller's thread settings and other featurizers' specs intact.
+            results = (_featurize_batch(b, self.spec) for b in batches)
         else:
             # Unordered, because an efficiency-core task can take 2.5x as long and
             # ordered iteration would hold finished results waiting for a straggler.

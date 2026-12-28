@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import os
+import contextlib
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import click
@@ -22,7 +23,7 @@ from admetus.cli.options import (
     write_report,
 )
 from admetus.data.registry import resolve_keys
-from admetus.errors import EXIT_PARTIAL_FAILURE, AdmetusError, ModelError, UsageError
+from admetus.errors import EXIT_PARTIAL_FAILURE, ModelError, UsageError
 from admetus.logging import get_logger
 from admetus.predict import runner
 
@@ -45,7 +46,8 @@ MAX_JSON_ROWS = 10_000
 @all_option
 @models_dir_option
 @click.option("--smiles-column", default=None, help="Name of the SMILES column. Detected when omitted.")
-@click.option("--jobs", type=int, default=None, help="Worker processes. Default scales with the input.")
+@click.option("--jobs", type=int, default=None,
+              help="Worker processes. Positive values override automatic selection by uncached molecule count.")
 @click.option("--chunksize", type=int, default=runner.DEFAULT_CHUNK_SIZE, show_default=True,
               help="Rows read, deduplicated and written per pass.")
 @click.option("--batch-size", type=int, default=64, show_default=True,
@@ -90,6 +92,8 @@ def predict_command(
 ) -> None:
     """Predict ADMET properties for every row of a CSV.
 
+    --all selects installed endpoints in registry order.
+
     Columns other than SMILES are written back byte for byte: quoting, line
     endings, encoding and column order are all preserved, and the prediction
     columns are appended at the end.
@@ -100,10 +104,9 @@ def predict_command(
     """
     setup_logging(ctx)
 
-    _report_written = False
+    selected_keys: list[str] = []
 
-    def body() -> None:
-        nonlocal _report_written
+    def body() -> tuple[runner.Report, list[dict] | None]:
         directory = Path(models_dir or default_models_dir())
         present = set(available(directory))
         if not present:
@@ -114,28 +117,18 @@ def predict_command(
             )
 
         selected = resolve_keys(endpoints, select_all)
-        missing = [e.key for e in selected if e.key not in present]
+        selected_keys.extend(e.key for e in selected if not select_all or e.key in present)
+        if not selected_keys:
+            raise ModelError(f"no registered model bundles in {directory}")
+        missing = [key for key in selected_keys if key not in present]
         if missing:
             raise ModelError(
                 f"no bundle for {missing} in {directory}. "
                 f"Available: {sorted(present)}"
             )
-
-        models = [load(str(directory / e.key)) for e in selected]
-
-        temporary: Path | None = None
-        input_path = source
-        if inline:
-            if source is not None:
-                raise UsageError("pass either -i/--input or --smiles, not both")
-            fd, name = tempfile.mkstemp(suffix=".csv")
-            temporary = Path(name)
-            with open(fd, "w", encoding="utf-8", newline="") as handle:
-                handle.write("smiles\n")
-                for text in inline:
-                    escaped = text.replace('"', '""')
-                    handle.write(f'"{escaped}"\n')
-            input_path = temporary
+        models = [load(str(directory / key)) for key in selected_keys]
+        if inline and source is not None:
+            raise UsageError("pass either -i/--input or --smiles, not both")
 
         # `--json` with no -o has to hold every row to put it in the document, so the
         # cap belongs to the run rather than to the reporting afterwards. Checked at
@@ -159,54 +152,42 @@ def predict_command(
             max_rows=MAX_JSON_ROWS if inline_json else None,
         )
 
-        # `--json` has to produce one JSON document. It used to write the CSV to
-        # standard output and then the report after it, so json.loads(stdout) failed
-        # on the first character and the report alone carried no predictions. With
-        # no -o, the CSV is written to a temporary file and its rows go into the
-        # document; with -o, the file gets the CSV and standard output the report.
-        out_path = destination
-        json_csv: Path | None = None
-        if inline_json:
-            fd, name = tempfile.mkstemp(suffix=".csv")
-            os.close(fd)
-            json_csv = Path(name)
-            out_path = json_csv
-
-        # Anything that can refuse the requested output shape is decided before the
-        # work. A duplicate header used to be found after inference, which produced a
-        # fresh report saying ok and then exit 2.
-        if inline_json and input_path is not None:
-            _refuse_unrepresentable_header(input_path, options, report_path, models)
-
-        report = None
-        try:
+        # Temporary input and output exist only inside this block, including
+        # preflight and conversion failures. Reports use the original CLI paths.
+        with contextlib.ExitStack() as stack:
+            input_path, out_path = source, destination
+            if inline or inline_json:
+                work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                if inline:
+                    input_path = work / "smiles.csv"
+                    with input_path.open("w", encoding="utf-8", newline="") as handle:
+                        handle.write("smiles\n")
+                        for text in inline:
+                            escaped = text.replace('"', '""')
+                            handle.write(f'"{escaped}"\n')
+                if inline_json:
+                    out_path = work / "predictions.csv"
+                    if input_path is not None:
+                        _refuse_unrepresentable_header(input_path, options, models)
             report = runner.run(input_path, out_path, models, options)
-        except AdmetusError as exc:
-            # A refusal has to leave the report agreeing with the exit status. Before
-            # this, a run that exceeded the inline-JSON cap wrote nothing -- so a
-            # stale report from an earlier success stayed byte-for-byte in place and
-            # read as this run's result.
-            write_report(report_path, _failure_payload(exc, models, input_path))
-            _report_written = True
-            raise
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-            if json_csv is not None and report is None:
-                json_csv.unlink(missing_ok=True)
-            if report is not None:
-                write_report(
-                    report_path,
-                    _report_payload(report, models, input_path, out_path if not inline_json else None),
-                )
-                _report_written = True
+            rows = _rows_from_csv(out_path, report, options) if inline_json else None
+            return report, rows
 
-        payload = _report_payload(report, models, input_path, out_path if not inline_json else None)
-        # Decided before either copy is emitted. stdout used to get `ok: true` while
-        # the report got `ok: false` for the same --strict run, because the status
-        # was settled after the JSON had already gone out.
-        strict_failure = bool(strict and report.n_failed)
-        if report.all_failed or strict_failure:
+    def guarded() -> None:
+        """Write one final report, keeping the original error if reporting also fails."""
+        try:
+            report, rows = body()
+        except BaseException as exc:
+            if report_path is not None:
+                try:
+                    write_report(report_path, _failure_payload(exc, selected_keys, source))
+                except OSError as report_exc:
+                    log.error("could not write the report to %s: %s", report_path, report_exc)
+            raise
+
+        payload = _report_payload(report, selected_keys, source, destination)
+        failed = report.all_failed or bool(strict and report.n_failed)
+        if failed:
             payload = {
                 **payload,
                 "ok": False,
@@ -214,114 +195,55 @@ def predict_command(
                 "failure": "every row failed" if report.all_failed else
                            "--strict was given and at least one molecule failed",
             }
-            # Written here, not after the JSON is assembled: the report carries the
-            # status and the counts, never the predictions themselves.
-            write_report(report_path, payload)
-            _report_written = True
-        if inline_json:
-            try:
-                payload["predictions"] = _rows_from_csv(json_csv, report, options)
-            except AdmetusError as exc:
-                write_report(report_path, _failure_payload(exc, models, input_path))
-                _report_written = True
-                raise
-            finally:
-                json_csv.unlink(missing_ok=True)
+        write_report(report_path, payload)
         if as_json:
-            emit(payload)
-        elif out_path is not None:
+            # The on-disk report carries status and counts only.
+            emit({**payload, "predictions": rows} if rows is not None else payload)
+        elif destination is not None:
             click.echo(
-                f"{report.n_rows} row(s), {report.n_featurized} distinct molecule(s), "
-                f"{report.n_failed} failed -> {out_path}",
+                f"{report.n_rows} row(s), {report.n_unique_canonical} distinct molecule(s), "
+                f"{report.n_failed} failed -> {destination}",
                 err=True,
             )
-        # The report has to say what the command returned, on every path. It used to
-        # be written as soon as the run finished, so a --strict failure, a refusal
-        # during JSON conversion or a preflight error all left an `ok: true` report
-        # behind -- in one case a stale one from an earlier success.
-        if report.all_failed or strict_failure:
+        if failed:
             raise SystemExit(EXIT_PARTIAL_FAILURE)
-
-    def guarded() -> None:
-        """Run the body, and make sure any failure reaches --report as well as stdout.
-
-        A missing input file or an empty model directory is found before any work, so
-        nothing used to be written: a report left from an earlier success stayed
-        byte-for-byte in place and read as this run's result.
-
-        `SystemExit` is excluded because the paths that raise it have already written
-        the report that matches their status. Everything else is included, our own
-        exceptions and the operating system's alike: an unwritable output directory
-        raises `PermissionError` on `results.csv.part`, which is not an
-        `AdmetusError`, and a report caught only on `AdmetusError` kept saying
-        `ok: true` from the run before.
-
-        A report that cannot itself be written must not replace the error that got us
-        here, so the secondary failure is logged and the original is re-raised.
-        """
-        try:
-            body()
-        except SystemExit:
-            raise
-        except BaseException as exc:
-            if report_path is not None and not _report_written:
-                try:
-                    write_report(report_path, _failure_payload(exc, [], source))
-                except OSError as report_exc:
-                    log.error("could not write the report to %s: %s", report_path, report_exc)
-            raise
 
     run_guarded(guarded, as_json=as_json)
 
 
-def _failure_payload(exc: Exception, models, source) -> dict:
-    """What `--report` gets when the command refuses rather than runs."""
+def _failure_payload(exc: BaseException, selected_keys: list[str], source: Path | None) -> dict:
+    """What ``--report`` gets when the command refuses rather than runs."""
     return {
         "ok": False,
         "error": str(exc),
         "error_type": type(exc).__name__,
         "input": str(source) if source else None,
         "output": None,
-        "endpoints": [m.key for m in models],
+        "endpoints": selected_keys,
         "predictions_written": False,
     }
 
 
-def _refuse_unrepresentable_header(source: Path, options: runner.Options, report_path, models) -> None:
-    """Refuse an input whose header cannot survive the requested output shape.
-
-    A JSON object is keyed by name, so a repeated column name loses a value: the
-    header ``smiles,note,note`` came back carrying only the second ``note``. Checked
-    here, before inference, so the refusal costs nothing and no report claiming
-    success is written first.
-
-    Raises:
-        UsageError: The header repeats a column name.
-    """
+def _refuse_unrepresentable_header(source: Path, options: runner.Options, models) -> None:
+    """Check the final JSON keys before inference, including generated columns."""
     from admetus.predict import csvio
 
     dialect = csvio.sniff(source, encoding=options.encoding, sep=options.sep)
-    records = csvio.read_records(source, dialect)
-    try:
-        header = next(records).fields
-    except StopIteration:
-        return
-    finally:
-        records.close()
+    with contextlib.closing(csvio.read_records(source, dialect)) as records:
+        header = next(records, None)
+    if header is not None:
+        added = runner.added_columns(header.fields, models, options)
+        _check_json_keys([*header.fields, *added])
 
-    seen: dict[str, int] = {}
-    for name in header:
-        seen[name] = seen.get(name, 0) + 1
-    repeated = sorted(name for name, count in seen.items() if count > 1)
-    if not repeated:
-        return
-    exc = UsageError(
-        f"the input repeats the column name(s) {', '.join(repr(r) for r in repeated)}, which "
-        "cannot be represented as JSON objects without dropping a value. Pass -o/--output to "
-        "write the CSV, which keeps every column, and --json then prints the report alone."
-    )
-    write_report(report_path, _failure_payload(exc, models, source))
-    raise exc
+
+def _check_json_keys(header: list[str]) -> None:
+    repeated = sorted(name for name, count in Counter(header).items() if count > 1)
+    if repeated:
+        raise UsageError(
+            f"the output repeats the column name(s) {', '.join(repr(r) for r in repeated)}, which "
+            "cannot be represented as JSON objects without dropping a value. Pass -o/--output to "
+            "write the CSV, which keeps every column, and --json then prints the report alone."
+        )
 
 
 def _coerce(value: str):
@@ -360,16 +282,7 @@ def _rows_from_csv(path: Path, report, options: runner.Options) -> list[dict]:
     dialect = csvio.sniff(path, encoding=options.encoding, sep=options.sep)
     records = csvio.read_records(path, dialect)
     header = next(records).fields
-    seen: dict[str, int] = {}
-    for name in header:
-        seen[name] = seen.get(name, 0) + 1
-    repeated = sorted(name for name, count in seen.items() if count > 1)
-    if repeated:
-        raise UsageError(
-            f"the input repeats the column name(s) {', '.join(repr(r) for r in repeated)}, which "
-            "cannot be represented as JSON objects without dropping a value. Pass -o/--output to "
-            "write the CSV, which keeps every column, and --json then prints the report alone."
-        )
+    _check_json_keys(header)
     added = set(report.added_columns)
     rows: list[dict] = []
     for record in records:
@@ -380,13 +293,13 @@ def _rows_from_csv(path: Path, report, options: runner.Options) -> list[dict]:
     return rows
 
 
-def _report_payload(report, models, source, destination) -> dict:
+def _report_payload(report, selected_keys: list[str], source, destination) -> dict:
     """Assemble the report document."""
     return {
         "ok": not report.all_failed,
         "input": str(source) if source else None,
         "output": str(destination) if destination else "-",
-        "endpoints": [m.key for m in models],
+        "endpoints": selected_keys,
         "added_columns": report.added_columns,
         "molecules": {
             "n_rows": report.n_rows,
